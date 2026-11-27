@@ -185,11 +185,23 @@ if (enquiry.status !== 'interested') {
   if (!qualification) throw createError(400, 'Student qualification is required.');
   if (admissionForm.aadhaar_number && !/^[0-9]{12}$/.test(admissionForm.aadhaar_number)) throw createError(400, 'Aadhaar number must contain exactly 12 digits.');
 
-  const syntheticEmail = `${phone}@ims.com`;
-  const displayEmail = clean(pick(admissionData.email, enquiry.email), '').toLowerCase() || null;
+  const normalizedPhone = String(phone).replace(/\D/g, "");
 
-  const existingUser = await User.findOne({ email: syntheticEmail });
-  if (existingUser) throw createError(409, 'A student with this phone number already exists.');
+const syntheticEmail = `${normalizedPhone}@ims.com`;
+
+const existingUser = await User.findOne({
+  $or: [
+    { email: syntheticEmail },
+    { phone: normalizedPhone },
+  ],
+});
+
+if (existingUser) {
+  throw createError(
+    409,
+    "A student account with this phone number already exists."
+  );
+}
 
   const temporaryPassword = crypto.randomBytes(12).toString('base64url');
 
