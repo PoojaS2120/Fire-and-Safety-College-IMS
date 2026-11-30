@@ -2,6 +2,7 @@
 // const MaterialDistribution = require('../models/MaterialDistribution');
 // const DistributionSetting = require('../models/DistributionSetting');
 // const Student = require('../../students/models/Student');
+// const StudentAddress = require('../../studentAddresses/models/StudentAddress');
 // const Batch = require('../../courses/models/Batch');
 // const User = require('../../auth/models/User');
 // const auditService = require('../../audit/services/auditService');
@@ -52,6 +53,12 @@
 //   const student = await q;
 //   if (!student) throw createError('Student not found.', 404);
 //   return student;
+// };
+
+// // Address the student saved from the APK (null if not submitted)
+// const loadStudentAddress = (studentId, session = null) => {
+//   const q = StudentAddress.findOne({ student_id: studentId }).lean();
+//   return session ? q.session(session) : q;
 // };
 
 // const loadActors = async (ids, session) => {
@@ -263,7 +270,8 @@
 //       );
 //     }
 
-//     const { recipient, missing } = U.resolveRecipient(student, body.address_override);
+//     const studentAddr = await loadStudentAddress(student._id, session);
+//     const { recipient, missing } = U.resolveRecipient(student, body.address_override, studentAddr);
 //     payload.sender_address = sender;
 //     payload.recipient_address = recipient;
 //     payload.shipment = {
@@ -528,7 +536,8 @@
 //     throw createError('Provide address, pin or phone, or set refresh_from_admission.', 400);
 //   }
 
-//   const { recipient, missing } = U.resolveRecipient(student, override);
+//   const studentAddr = await loadStudentAddress(student._id);
+//   const { recipient, missing } = U.resolveRecipient(student, override, studentAddr);
 //   const old = doc.recipient_address ? doc.recipient_address.toObject() : null;
 
 //   const updated = await withTxn(async (session) => {
@@ -689,7 +698,8 @@
 //     }
 //   }
 
-//   const { recipient, missing } = U.resolveRecipient(student);
+//   const studentAddr = await loadStudentAddress(student._id);
+//   const { recipient, missing } = U.resolveRecipient(student, null, studentAddr);
 
 //   return {
 //     student: {
@@ -804,6 +814,8 @@
 //   ]);
 
 //   const ids = students.map((s) => s._id);
+//   const addrRows = ids.length ? await StudentAddress.find({ student_id: { $in: ids } }).lean() : [];
+//   const addrMap = new Map(addrRows.map((a) => [String(a.student_id), a]));
 //   const counts = ids.length
 //     ? await MaterialDistribution.aggregate([
 //         { $match: { student_id: { $in: ids } } },
@@ -814,7 +826,7 @@
 
 //   const data = students.map((s) => {
 //     const entry = map.get(String(s._id));
-//     const { missing } = U.resolveRecipient(s);
+//     const { missing } = U.resolveRecipient(s, null, addrMap.get(String(s._id)));
 //     return {
 //       _id: s._id,
 //       student_id: s.student_id,
