@@ -80,7 +80,12 @@ const installmentService = require('../services/installmentService');
 //          or   { studentId, courseId, start_date, number_of_installments }  (equal split)
 exports.generate = async (req, res, next) => {
   try {
-    const { studentId, courseId, ...options } = req.body;
+    const { studentId, courseId, schedule, ...options } = req.body;
+    
+    // Map 'schedule' from the frontend to 'installments' which the service expects
+    if (schedule) {
+      options.installments = schedule;
+    }
     if (!studentId || !courseId) {
       return res
         .status(400)

@@ -138,12 +138,14 @@ exports.generateWithInstallments = async (
     throw createError(400, 'Invalid course ID.');
   }
 
-  const student = await Student.findById(studentId);
+    const student = await Student.findById(studentId);
   if (!student) throw createError(404, 'Student not found.');
 
-  // 🚨 GATEKEEPER RULE: Ensure they are in the 'fees' stage
+  // ✅ FIXED: Auto-move them to the fees stage if they aren't there yet
   if (student.lifecycle_stage === 'admission' || student.lifecycle_stage === 'documents') {
-    throw createError(400, 'Please complete the admission process and move the student to the "Fees" stage first.');
+    student.lifecycle_stage = 'fees';
+    student.stage_status = 'in_progress';
+    await student.save();
   }
 
   const components = await FeeComponent.find({
@@ -159,7 +161,7 @@ exports.generateWithInstallments = async (
   await StudentFee.deleteMany({
     student_id: studentId,
     course_id: courseId,
-    total_installments: 1 // Only delete the base 1-time fees
+    amount_paid: 0 // Safety: we only delete fees that have NOT been paid yet
   });
 
   let concession = null;
@@ -178,8 +180,7 @@ exports.generateWithInstallments = async (
 
   for (const comp of components) {
     // Base amount (full fee for this component)
-    const baseAmount = round2(Number(comp.amount));
-
+   const baseAmount = round2(Number(comp.one_time_amount)); // ✅ Fixed field name
     // Concession for this component (if applicable)
     const concessionAmount = isApplicable(concession, comp._id)
       ? computeConcessionAmount(baseAmount, concession)
@@ -343,13 +344,8 @@ exports.applyConcession = async (studentId, concessionId, adminId, ip = null) =>
     throw createError(400, 'Invalid concession ID.');
   }
 
-  const student = await Student.findById(studentId);
+    const student = await Student.findById(studentId);
   if (!student) throw createError(404, 'Student not found.');
-
-  // 🚨 GATEKEEPER RULE
-  if (student.lifecycle_stage === 'admission' || student.lifecycle_stage === 'documents') {
-    throw createError(400, 'Please complete the admission process and move the student to the "Fees" stage first.');
-  }
 
   const concession = await ConcessionMaster.findById(concessionId);
   if (!concession || concession.status !== 'active') {

@@ -9,53 +9,203 @@ const Sequence = require('../../courses/models/Sequence');
 const PDFDocument = require('pdfkit');
 
 // ================= 1. FEE LEDGER =================
+exports.generateFeeLedger = async (studentId, courseId, adminId = null, ip = null, customPlan = null) => {
+  // ── 1. Load student ──
+  const student = await Student.findById(studentId).select(
+    'chosen_installment_plan_id chosen_installment_plan_name payment_plan concession_id lifecycle_stage stage_status'
+  );
 
-exports.generateFeeLedger = async (studentId, courseId, adminId = null, ip = null) => {
+  if (!student) {
+    throw { statusCode: 404, message: 'Student not found' };
+  }
+
+  // 🚨 FIX: Auto-move to Fees stage so the API doesn't block the request
+  if (student.lifecycle_stage !== 'fees') {
+    student.lifecycle_stage = 'fees';
+    student.stage_status = 'in_progress';
+    await student.save();
+  }
+
+  // ── 2. Load course fee components ──
   const components = await FeeComponent.find({
     course_id: courseId,
-    status: 'active'
+    status: 'active',
   });
 
-  if (components.length === 0) {
+  if (!components.length) {
     throw {
       statusCode: 400,
-      message: 'No active fee components found for this course'
+      message: 'No active fee components found for this course',
     };
   }
 
-  const existingFees = await StudentFee.find({
-    student_id: studentId,
-    course_id: courseId
-  }).select('fee_component_id');
+  // ── 3. Load student's concession (if any) ──
+  let concession = null;
+  if (student.concession_id) {
+    concession = await ConcessionMaster.findById(student.concession_id).lean();
+  }
 
-  const existingComponentIds = new Set(
-    existingFees.map(fee => fee.fee_component_id.toString())
+  // ── 4. Find which (component, installment) pairs already exist ──
+  const existing = await StudentFee.find({
+    student_id: studentId,
+    course_id: courseId,
+  }).select('fee_component_id installment_number').lean();
+
+  const existingKeys = new Set(
+    existing.map((f) => `${f.fee_component_id.toString()}_${f.installment_number}`)
   );
 
-  const newEntries = components
-    .filter(comp => !existingComponentIds.has(comp._id.toString()))
-    .map(comp => ({
-      student_id: studentId,
-      course_id: courseId,
-      fee_component_id: comp._id,
-      fee_name: comp.name,
-      amount_due: comp.amount,
-      amount_paid: 0,
-      due_date: null,
-      required_for_exam: comp.required_for_exam,
-      status: 'pending'
-    }));
+  // ── 5. Build the rows to add ──
+  const round2 = (n) => Math.round(n * 100) / 100;
+  const today = new Date();
+  const newEntries = [];
 
+  const computeConcessionAmount = (base, con, compId) => {
+    if (!con) return 0;
+    const applies =
+      con.applicable_to === 'all_fees' ||
+      (Array.isArray(con.specific_fee_ids) &&
+        con.specific_fee_ids.some((id) => String(id) === String(compId)));
+    if (!applies) return 0;
+    return con.type === 'percentage'
+      ? round2((base * con.value) / 100)
+      : round2(Math.min(con.value, base));
+  };
+
+  // 🚨 NEW LOGIC: Check if the frontend sent a custom plan from the modal
+  if (customPlan && Array.isArray(customPlan) && customPlan.length > 0) {
+    
+    // Calculate totals to distribute proportionally across multiple fee components
+    const totalCustomAmount = customPlan.reduce((sum, inst) => sum + Number(inst.amount), 0);
+    const totalComponentAmount = components.reduce((sum, c) => sum + Number(c.one_time_amount), 0) || 1;
+
+    for (const comp of components) {
+      const ratio = Number(comp.one_time_amount) / totalComponentAmount;
+      
+      customPlan.forEach((inst, idx) => {
+        const key = `${comp._id}_${idx + 1}`;
+        if (existingKeys.has(key)) return; // Skip if already exists
+
+        // Calculate this component's share of the custom amount
+        const baseAmountForComp = round2(Number(inst.amount) * ratio);
+        if (baseAmountForComp <= 0) return;
+
+        const concessionAmount = computeConcessionAmount(baseAmountForComp, concession, comp._id);
+        const netAmount = round2(baseAmountForComp - concessionAmount);
+
+        newEntries.push({
+          student_id: studentId,
+          course_id: courseId,
+          fee_component_id: comp._id,
+          fee_name: comp.name,
+          original_amount: idx === 0 ? Number(comp.one_time_amount) : 0,
+          concession_id: idx === 0 && concession ? concession._id : null,
+          concession_amount: idx === 0 ? concessionAmount : 0,
+          concession_reason: idx === 0 && concession ? concession.name : null,
+          amount_due: netAmount,
+          amount_paid: 0,
+          installment_number: idx + 1,
+          total_installments: customPlan.length,
+          due_date: new Date(inst.dueDate),
+          required_for_exam: comp.required_for_exam,
+          status: 'pending',
+        });
+      });
+    }
+  } else {
+    // ── FALLBACK: Use system config plan (existing logic) ──
+    for (const comp of components) {
+      const planMode = student.payment_plan === 'installments' ? 'installments' : 'one_time';
+
+      if (planMode === 'one_time') {
+        const key = `${comp._id}_1`;
+        if (existingKeys.has(key)) continue;
+
+        const baseAmount = Number(comp.one_time_amount);
+        const concessionAmount = computeConcessionAmount(baseAmount, concession, comp._id);
+
+        newEntries.push({
+          student_id: studentId,
+          course_id: courseId,
+          fee_component_id: comp._id,
+          fee_name: comp.name,
+          original_amount: baseAmount,
+          concession_id: concession ? concession._id : null,
+          concession_amount: concessionAmount,
+          concession_reason: concession ? concession.name : null,
+          amount_due: round2(baseAmount - concessionAmount),
+          amount_paid: 0,
+          installment_number: 1,
+          total_installments: 1,
+          due_date: today,
+          required_for_exam: comp.required_for_exam,
+          status: 'pending',
+        });
+        continue;
+      }
+
+      // System installments
+      const chosenPlanId = student.chosen_installment_plan_id;
+      const plan = (comp.installment_plans || []).find(
+        (p) => String(p._id) === String(chosenPlanId)
+      );
+      if (!plan) continue;
+
+      const baseTotal = Number(plan.total_amount);
+      const concessionAmount = computeConcessionAmount(baseTotal, concession, comp._id);
+      const netTotal = round2(baseTotal - concessionAmount);
+
+      const baseAmounts = plan.installment_amounts.map(Number);
+      const baseSum = baseAmounts.reduce((s, a) => s + a, 0);
+      if (baseSum <= 0) continue;
+
+      const netAmounts = baseAmounts.map((a) => round2((a / baseSum) * netTotal));
+      const netSum = netAmounts.reduce((s, a) => s + a, 0);
+      netAmounts[netAmounts.length - 1] = round2(
+        netAmounts[netAmounts.length - 1] + (netTotal - netSum)
+      );
+
+      plan.installment_amounts.forEach((_, idx) => {
+        const key = `${comp._id}_${idx + 1}`;
+        if (existingKeys.has(key)) return;
+
+        const daysOffset = Number(plan.due_days_from_start?.[idx] ?? idx * 30);
+        const dueDate = new Date(today);
+        dueDate.setDate(dueDate.getDate() + daysOffset);
+
+        newEntries.push({
+          student_id: studentId,
+          course_id: courseId,
+          fee_component_id: comp._id,
+          fee_name: comp.name,
+          original_amount: idx === 0 ? baseTotal : 0,
+          concession_id: idx === 0 && concession ? concession._id : null,
+          concession_amount: idx === 0 ? concessionAmount : 0,
+          concession_reason: idx === 0 && concession ? concession.name : null,
+          amount_due: netAmounts[idx],
+          amount_paid: 0,
+          installment_number: idx + 1,
+          total_installments: plan.number_of_installments,
+          due_date: dueDate,
+          required_for_exam: comp.required_for_exam,
+          status: 'pending',
+        });
+      });
+    }
+  }
+
+  // ── 6. Insert new rows ──
   if (newEntries.length > 0) {
     await StudentFee.insertMany(newEntries);
   }
 
+  // ── 7. Return the full ledger ──
   const result = await StudentFee.find({
     student_id: studentId,
-    course_id: courseId
-  }).sort({ createdAt: 1 });
+    course_id: courseId,
+  }).sort({ fee_component_id: 1, installment_number: 1 });
 
-  // 🚨 AUDIT LOG
+  // ── 8. Audit ──
   if (adminId && newEntries.length > 0) {
     await auditService.logAction({
       userId: adminId,
@@ -66,8 +216,8 @@ exports.generateFeeLedger = async (studentId, courseId, adminId = null, ip = nul
       newValues: {
         student_id: studentId,
         course_id: courseId,
+        payment_plan: customPlan ? 'custom' : student.payment_plan,
         generated_count: newEntries.length,
-        fee_names: newEntries.map(e => e.fee_name),
       },
       ip,
     });

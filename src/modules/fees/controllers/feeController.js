@@ -452,7 +452,8 @@ const Payment = require('../models/Payment');
 // ==========================================================
 exports.generateLedger = async (req, res, next) => {
   try {
-    const { studentId, courseId } = req.body;
+    // ✅ ADD customPlan HERE
+    const { studentId, courseId, customPlan } = req.body;
 
     if (!studentId || !courseId) {
       return res.status(400).json({
@@ -462,11 +463,12 @@ exports.generateLedger = async (req, res, next) => {
     }
 
     const result = await feeService.generateFeeLedger(
-  studentId,
-  courseId,
-  req.user.id,  
-  req.ip        
-);
+      studentId,
+      courseId,
+      req.user.id,  
+      req.ip,
+      customPlan       // ✅ Now it works
+    );
 
     return res.status(201).json({
       success: true,

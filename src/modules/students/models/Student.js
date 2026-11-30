@@ -473,28 +473,6 @@ group_enquiry_ids: [
     ref: 'Enquiry',
   },
 ],
-    // ============================================================
-    // NEW (fee + concession integration) — purely additive
-    // ============================================================
-    admission_type: {
-      type: String,
-      enum: ['new', 'old'],
-      default: 'new',
-      // 'new' = first-time student; 'old' = re-enrolling student
-      // Used to gate the 'old_student' concession rule.
-    },
-    concession_id: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'ConcessionMaster',
-      default: null,
-      // null = no concession applied
-    },
-    concession_applied_at: { type: Date, default: null },
-    concession_applied_by: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'User',
-      default: null,
-    },
   },
   { timestamps: true }
 );
