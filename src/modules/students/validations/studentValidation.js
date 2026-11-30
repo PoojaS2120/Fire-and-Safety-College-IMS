@@ -276,7 +276,8 @@ exports.directAdmissionSchema = Joi.object({
   concession_id: objectId.allow(null).optional(),
 
   group_enquiry_ids: Joi.array().items(objectId).optional(),
-
+  group_student_ids: Joi.array().items(objectId).optional(),
+  
   admission_form: Joi.object({
     fathers_name: Joi.string().allow('', null).optional(),
     mothers_name: Joi.string().allow('', null).optional(),

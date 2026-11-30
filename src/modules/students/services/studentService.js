@@ -1431,6 +1431,7 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
     chosen_installment_plan_id,
     concession_id,
     group_enquiry_ids = [],
+    group_student_ids = [], // <--- ADD THIS
   } = data;
 
   if (!course_id || !mongoose.isValidObjectId(course_id)) {
@@ -1531,7 +1532,9 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
 
     if (concession.concession_type === 'group') {
       const minStudents = Number(concession.min_students || 0);
-      const total = group_enquiry_ids.length + 1;
+      // CHANGE THIS:
+      const total = group_enquiry_ids.length + group_student_ids.length + 1; 
+      
       if (total < minStudents) {
         throw createError(
           400,
@@ -1593,6 +1596,7 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
 
   let user;
   let student;
+  let feeRows = [];
 
   try {
     user = await User.create({
@@ -1659,10 +1663,12 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
       concession_applied_by: concession ? staffUserId : null,
       group_enquiry_ids:
         concession?.concession_type === 'group' ? group_enquiry_ids : [],
+        group_student_ids: 
+        concession?.concession_type === 'group' ? group_student_ids : [],
     });
 
     // ─── Generate fee rows (NEW logic) ───
-    const feeRows = buildAdmissionFeeRows({
+      feeRows = buildAdmissionFeeRows({
       studentId: student._id,
       courseId: course._id,
       feeComponents,
@@ -1677,7 +1683,23 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
 
     await StudentFee.insertMany(feeRows);
 
-    // ─── Mark group enquiries converted ───
+        // ─── Link existing students to this admission group ───
+    if (
+      concession?.concession_type === 'group' &&
+      group_student_ids.length > 0
+    ) {
+      // Link them by setting a group_leader_id to the CURRENT student
+      await Student.updateMany(
+        { _id: { $in: group_student_ids } },
+        { 
+          $set: { 
+            group_leader_id: student._id 
+          } 
+        }
+      );
+    }
+    
+       // ─── Mark group enquiries converted ───
     if (
       concession?.concession_type === 'group' &&
       group_enquiry_ids.length > 0
@@ -1690,6 +1712,32 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
             status: 'converted',
             converted_student_id: student._id,
           },
+        }
+      );
+    }
+
+    // ─── NEW: Link existing students to this admission group ───
+    if (
+      concession?.concession_type === 'group' &&
+      group_student_ids.length > 0
+    ) {
+      // You might need to create an AdmissionGroup here if you have that model, 
+      // otherwise just tag the students with the new student's ID or group ID.
+      // If you DO have the AdmissionGroup model from the previous messages:
+      /*
+      const AdmissionGroup = require('../../enquiries/models/AdmissionGroup');
+      const group = await AdmissionGroup.findById(...); // Or create it
+      */
+      
+      // For now, if you are just using an array on the student:
+      await Student.updateMany(
+        { _id: { $in: group_student_ids } },
+        { 
+          $set: { 
+            // You need a field on the Student model to track this. 
+            // If you don't have one, you can skip this update or add 
+            // `admission_group_id: student._id` to your Student schema.
+          } 
         }
       );
     }
