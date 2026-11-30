@@ -1,3 +1,5 @@
+
+
 // const mongoose = require('mongoose');
 // const path = require('path');
 // const fs = require('fs');
@@ -21,14 +23,11 @@
 // const Batch = require('../../courses/models/Batch');
 // const Student = require('../../students/models/Student');
 // const FacultyAssignment = require('../../faculty/models/FacultyAssignment');
+
 // const DOCUMENT_MIME_TYPES = [
 //   'application/pdf',
-
-//   // PowerPoint
 //   'application/vnd.ms-powerpoint',
 //   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-
-//   // Word
 //   'application/msword',
 //   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 // ];
@@ -55,13 +54,22 @@
 //     throw createError(`Invalid ${fieldName}.`, 400);
 //   }
 // };
+// // change did by sakshi 24nov 
+// // const getStudent = async (userId) => {
+// //   const student = await Student.findOne({
+// //     user_id: userId,
+// //     status: 'active',
+// //   }).select('student_id full_name course_id batch_id');
 
 // const getStudent = async (userId) => {
+//   if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
+//     throw createError('Invalid user identity.', 401);
+//   }
+
 //   const student = await Student.findOne({
 //     user_id: userId,
 //     status: 'active',
 //   }).select('student_id full_name course_id batch_id');
-
 //   if (!student) {
 //     throw createError('Active student profile not found.', 404);
 //   }
@@ -173,12 +181,12 @@
 //     );
 //   }
 
-//  if (!MATERIAL_MIME_TYPES.includes(upload.mimeType)) {
-//   throw createError(
-//     'Unsupported study material format. Allowed formats: PDF, PPT, PPTX, DOC, DOCX, MP4, MOV and WEBM.',
-//     400
-//   );
-// }
+//   if (!MATERIAL_MIME_TYPES.includes(upload.mimeType)) {
+//     throw createError(
+//       'Unsupported study material format. Allowed formats: PDF, PPT, PPTX, DOC, DOCX, MP4, MOV and WEBM.',
+//       400
+//     );
+//   }
 
 //   const existingMaterial = await Material.findOne({
 //     upload_id: data.upload_id,
@@ -201,7 +209,7 @@
 // };
 
 // // --------------------------------------------------
-// // GET ALL MATERIALS
+// // GET ALL MATERIALS (UPDATED)
 // // --------------------------------------------------
 
 // exports.getMaterials = async (filters, user) => {
@@ -212,13 +220,7 @@
 //   if (filters.course_id) query.course_id = filters.course_id;
 //   if (filters.batch_id) query.batch_id = filters.batch_id;
 
-//   if (user.role === 'student') {
-//     const student = await getStudent(user.id);
-
-//     query.course_id = student.course_id;
-//     query.batch_id = student.batch_id;
-//   }
-
+//   // 🚨 FACULTY SCOPE: Only materials for their assigned subjects
 //   if (user.role === 'faculty') {
 //     const assignments = await FacultyAssignment.find({
 //       faculty_id: user.id,
@@ -229,6 +231,21 @@
 //       batch_id: assignment.batch_id,
 //       subject: assignment.subject,
 //     }));
+//   }
+
+//   // Student scope
+//   //changes done by sakshi 24 nov
+//   if (user.role === 'student') {
+//     const student = await getStudent(user.id);
+
+//     // If the student isn't placed in a course/batch yet, return nothing
+//     // rather than throwing — the APK should show an empty list.
+//     if (!student.course_id || !student.batch_id) {
+//       return [];
+//     }
+
+//     query.course_id = student.course_id;
+//     query.batch_id = student.batch_id;
 //   }
 
 //   return Material.find(query)
@@ -309,11 +326,6 @@
 // };
 
 // // --------------------------------------------------
-// // UPDATE MATERIAL STATUS
-// // --------------------------------------------------
-
-
-// // --------------------------------------------------
 // // DELETE MATERIAL
 // // --------------------------------------------------
 
@@ -330,7 +342,6 @@
 //     throw createError('You are not allowed to delete study material.', 403);
 //   }
 
-//   // Faculty can delete only their own materials.
 //   if (user.role === 'faculty') {
 //     if (String(material.uploaded_by) !== String(user.id)) {
 //       throw createError('You can delete only your own material.', 403);
@@ -343,7 +354,6 @@
 //     }
 //   }
 
-//   // Permanently delete only the material record.
 //   await Material.deleteOne({ _id: material._id });
 
 //   return material;
@@ -386,10 +396,6 @@
 
 //   return { upload, filePath };
 // };
-
-// // --------------------------------------------------
-// // GET PDF FOR VIEWING / DOWNLOAD
-// // --------------------------------------------------
 
 // // --------------------------------------------------
 // // GET DOCUMENT FOR VIEWING / DOWNLOAD
@@ -445,6 +451,7 @@
 //     student_id: student.student_id,
 //   };
 // };
+
 // // --------------------------------------------------
 // // GENERATE TEMPORARY STUDENT WATERMARKED FILE
 // // --------------------------------------------------
@@ -462,7 +469,6 @@
 //     };
 //   }
 
-//   // Get identity from authenticated student profile.
 //   const identity = await exports.getWatermarkIdentity(user);
 
 //   const watermarkText =
@@ -480,53 +486,50 @@
 //   );
 
 //   try {
-//     // PDF WATERMARK
-//    if (extension === '.pdf') {
-//   const pdfBytes = await fs.promises.readFile(filePath);
+//     if (extension === '.pdf') {
+//       const pdfBytes = await fs.promises.readFile(filePath);
 
-//   const pdfDoc = await PDFDocument.load(pdfBytes);
+//       const pdfDoc = await PDFDocument.load(pdfBytes);
 
-//   const font = await pdfDoc.embedFont(
-//     StandardFonts.HelveticaBold
-//   );
+//       const font = await pdfDoc.embedFont(
+//         StandardFonts.HelveticaBold
+//       );
 
-//   for (const page of pdfDoc.getPages()) {
-//     const { width, height } = page.getSize();
+//       for (const page of pdfDoc.getPages()) {
+//         const { width, height } = page.getSize();
 
-//     const fontSize = 30;
-//     const angle = 35;
+//         const fontSize = 30;
+//         const angle = 35;
 
-//     const textWidth = font.widthOfTextAtSize(
-//       watermarkText,
-//       fontSize
-//     );
+//         const textWidth = font.widthOfTextAtSize(
+//           watermarkText,
+//           fontSize
+//         );
 
-//     const radians = (angle * Math.PI) / 180;
+//         const radians = (angle * Math.PI) / 180;
 
-//     // Centre the single diagonal watermark.
-//     const x = (width - textWidth * Math.cos(radians)) / 2;
-//     const y = (height - textWidth * Math.sin(radians)) / 2;
+//         const x = (width - textWidth * Math.cos(radians)) / 2;
+//         const y = (height - textWidth * Math.sin(radians)) / 2;
 
-//     page.drawText(watermarkText, {
-//       x,
-//       y,
-//       size: fontSize,
-//       font,
-//       color: rgb(0.65, 0.65, 0.65),
-//       opacity: 0.22,
-//       rotate: degrees(angle),
-//     });
-//   }
+//         page.drawText(watermarkText, {
+//           x,
+//           y,
+//           size: fontSize,
+//           font,
+//           color: rgb(0.65, 0.65, 0.65),
+//           opacity: 0.22,
+//           rotate: degrees(angle),
+//         });
+//       }
 
-//   const watermarkedBytes = await pdfDoc.save();
+//       const watermarkedBytes = await pdfDoc.save();
 
-//   await fs.promises.writeFile(
-//     outputPath,
-//     watermarkedBytes
-//   );
-// }
+//       await fs.promises.writeFile(
+//         outputPath,
+//         watermarkedBytes
+//       );
+//     }
 
-//     // VIDEO WATERMARK
 //     else if (['.mp4', '.mov', '.webm'].includes(extension)) {
 //       const escapedText = watermarkText
 //         .replace(/\\/g, '\\\\')
@@ -535,13 +538,13 @@
 
 //       const ffmpegPath = process.env.FFMPEG_PATH || 'ffmpeg';
 
-//    const filter =
-//   `drawtext=text='${escapedText}':` +
-//   `fontcolor=white@0.45:` +
-//   `fontsize=h*0.045:` +
-//   `box=1:boxcolor=black@0.25:boxborderw=8:` +
-//   `x=w-text_w-25:` +
-//   `y=h-text_h-25`;
+//       const filter =
+//         `drawtext=text='${escapedText}':` +
+//         `fontcolor=white@0.45:` +
+//         `fontsize=h*0.045:` +
+//         `box=1:boxcolor=black@0.25:boxborderw=8:` +
+//         `x=w-text_w-25:` +
+//         `y=h-text_h-25`;
 
 //       const args = [
 //         '-y',
@@ -575,15 +578,32 @@
 //         maxBuffer: 10 * 1024 * 1024,
 //       });
 //     }
+     
+//     //changes done by sakshi 24nov
+    
+//     // else {
+//     //   const error = createError(
+//     //     `Watermark processing is not implemented yet for ${extension}.`,
+//     //     501
+//     //   );
 
-//     // OFFICE DOCUMENTS
+
+//     //   throw error;
+//     // }
+
+//     // return {
+
+//         // OFFICE DOCUMENTS (PPT, PPTX, DOC, DOCX)
+//     else if (['.ppt', '.pptx', '.doc', '.docx'].includes(extension)) {
+//       return {
+//         filePath: filePath,
+//         cleanup: async () => {},
+//       };
+//     }
+
+//     // Fallback for any other unsupported extensions
 //     else {
-//       const error = createError(
-//         `Watermark processing is not implemented yet for ${extension}.`,
-//         501
-//       );
-
-//       throw error;
+//       throw createError(`Unsupported file format for download: ${extension}`, 400);
 //     }
 
 //     return {
@@ -608,12 +628,9 @@
 
 // // --------------------------------------------------
 // // GENERATE INLINE DOCUMENT PREVIEW
-// // PDF: use existing watermark logic.
-// // OFFICE: convert to PDF, then watermark for students.
 // // --------------------------------------------------
 
 // exports.createDocumentPreviewFile = async (upload, filePath, user) => {
-//   // Existing PDF preview and watermark handling.
 //   if (upload.mimeType === 'application/pdf') {
 //     return exports.createStudentWatermarkedFile(
 //       upload,
@@ -635,9 +652,7 @@
 //     throw createError('Unsupported document preview format.', 415);
 //   }
 
-//   const sofficePath =
-//     process.env.SOFFICE_PATH ||
-//     'soffice';
+//   const sofficePath = process.env.SOFFICE_PATH || 'soffice';
 
 //   const tempDir = await fs.promises.mkdtemp(
 //     path.join(os.tmpdir(), 'ims-office-preview-')
@@ -678,7 +693,6 @@
 //       );
 //     }
 
-//     // Faculty/admin receive the converted PDF without watermark.
 //     if (user.role !== 'student') {
 //       return {
 //         filePath: convertedPath,
@@ -691,7 +705,6 @@
 //       };
 //     }
 
-//     // Students receive the converted PDF with their watermark.
 //     const pdfUpload = {
 //       ...upload,
 //       originalName: `${path.parse(upload.originalName).name}.pdf`,
@@ -723,8 +736,6 @@
 //     throw error;
 //   }
 // };
-
-
 
 
 const mongoose = require('mongoose');
@@ -788,7 +799,7 @@ const validateId = (id, fieldName = 'ID') => {
 //     status: 'active',
 //   }).select('student_id full_name course_id batch_id');
 
-const getStudent = async (userId) => {
+const getStudent = async (userId, { requireBatch = true } = {}) => {
   if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
     throw createError('Invalid user identity.', 401);
   }
@@ -801,7 +812,7 @@ const getStudent = async (userId) => {
     throw createError('Active student profile not found.', 404);
   }
 
-  if (!student.batch_id) {
+  if (requireBatch && !student.batch_id) {
     throw createError('Student is not assigned to a batch.', 403);
   }
 
@@ -963,7 +974,8 @@ exports.getMaterials = async (filters, user) => {
   // Student scope
   //changes done by sakshi 24 nov
   if (user.role === 'student') {
-    const student = await getStudent(user.id);
+    // List API: no batch -> empty list (view/download stay strict)
+    const student = await getStudent(user.id, { requireBatch: false });
 
     // If the student isn't placed in a course/batch yet, return nothing
     // rather than throwing — the APK should show an empty list.
