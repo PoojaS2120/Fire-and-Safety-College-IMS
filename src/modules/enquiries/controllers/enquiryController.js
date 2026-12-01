@@ -1079,3 +1079,116 @@ exports.getGroupMembers = async (req, res, next) => {
     next(error);
   }
 };
+exports.getGroupForApplicant = async (req, res, next) => {
+  try {
+    const { enquiryId, studentId } = req.query;
+
+    if (!enquiryId && !studentId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Enquiry ID or Student ID is required.',
+      });
+    }
+
+    let applicant = null;
+    let applicantType = null;
+
+    if (studentId) {
+      applicant = await Student.findOne({
+        student_id: studentId.trim(),
+      }).select(
+        'student_id full_name phone course_id concession_id group_enquiry_ids group_student_ids group_leader_id'
+      );
+
+      applicantType = 'STUDENT';
+    } else {
+      if (!mongoose.isValidObjectId(enquiryId)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid enquiry ID.',
+        });
+      }
+
+      applicant = await Enquiry.findById(enquiryId).select(
+        'name phone course_interest_id concession_id group_members converted_student_id'
+      );
+
+      applicantType = 'ENQUIRY';
+    }
+
+    if (!applicant) {
+      return res.status(404).json({
+        success: false,
+        message: 'Applicant not found.',
+      });
+    }
+
+    let concessionId = applicant.concession_id || null;
+    let enquiryIds = [];
+    let studentIds = [];
+
+    if (applicantType === 'STUDENT') {
+      let leader = applicant;
+
+      if (applicant.group_leader_id) {
+        leader = await Student.findById(applicant.group_leader_id).select(
+          'concession_id group_enquiry_ids group_student_ids'
+        );
+      }
+
+      if (leader) {
+        concessionId = leader.concession_id || concessionId;
+        enquiryIds = leader.group_enquiry_ids || [];
+        studentIds = leader.group_student_ids || [];
+      }
+    } else {
+      enquiryIds = applicant.group_members || [];
+    }
+
+    const [enquiries, students] = await Promise.all([
+      Enquiry.find({
+        _id: { $in: enquiryIds },
+      }).select('name phone'),
+
+      Student.find({
+        _id: { $in: studentIds },
+      }).select('full_name student_id phone'),
+    ]);
+
+    const members = [
+      ...enquiries.map((item) => ({
+        _id: item._id,
+        name: item.name,
+        phone: item.phone,
+        member_type: 'ENQUIRY',
+      })),
+      ...students.map((item) => ({
+        _id: item._id,
+        name: item.full_name,
+        phone: item.phone,
+        student_id: item.student_id,
+        member_type: 'STUDENT',
+      })),
+    ];
+
+    let concession = null;
+
+ if (concessionId) {
+  const ConcessionMaster = mongoose.model('ConcessionMaster');
+
+  concession = await ConcessionMaster.findById(concessionId).select(
+    'name concession_type min_students value type'
+  );
+}
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        concession,
+        members,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};

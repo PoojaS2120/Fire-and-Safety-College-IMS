@@ -156,11 +156,11 @@ const imageSchema = new mongoose.Schema(
   {
     file_name: { type: String, trim: true, default: null },
     file_path: { type: String, trim: true, default: null },
-mime_type: {
-  type: String,
-  enum: ['image/jpeg', 'image/png', 'image/webp', null],
-  default: null,
-},
+    mime_type: {
+      type: String,
+      enum: ['image/jpeg', 'image/png', 'image/webp', null],
+      default: null,
+    },
     size_bytes: { type: Number, min: 1, default: null },
     uploaded_at: { type: Date, default: null },
   },
@@ -182,6 +182,12 @@ const addressSchema = new mongoose.Schema(
 
 const academicQualificationSchema = new mongoose.Schema(
   {
+    // 👇 ADD THIS LINE
+    level: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     examination_passed: {
       type: String,
       trim: true,
@@ -284,20 +290,20 @@ const admissionFormSchema = new mongoose.Schema(
     },
 
     // Store file metadata and paths, not base64 image content.
-images: {
-  student_photo: {
-    type: imageSchema,
-    default: () => ({}),
-  },
-  student_signature: {
-    type: imageSchema,
-    default: () => ({}),
-  },
-  parent_signature: {
-    type: imageSchema,
-    default: () => ({}),
-  },
-},
+    images: {
+      student_photo: {
+        type: imageSchema,
+        default: () => ({}),
+      },
+      student_signature: {
+        type: imageSchema,
+        default: () => ({}),
+      },
+      parent_signature: {
+        type: imageSchema,
+        default: () => ({}),
+      },
+    },
 
     declaration: {
       place: { type: String, trim: true, maxlength: 150, default: '' },
@@ -324,7 +330,6 @@ images: {
         enum: ['pending', 'granted', 'rejected'],
         default: 'pending',
       },
-      
     },
   },
   { _id: false }
@@ -339,21 +344,25 @@ const studentSchema = new mongoose.Schema(
       trim: true,
       maxlength: 20,
     },
+
     user_id: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       required: true,
       unique: true,
     },
+
     full_name: {
       type: String,
       required: true,
       trim: true,
       maxlength: 150,
     },
+
     dob: { type: Date, required: true },
-    
+
     phone: { type: String, required: true, trim: true, maxlength: 15 },
+
     email: {
       type: String,
       trim: true,
@@ -361,15 +370,36 @@ const studentSchema = new mongoose.Schema(
       maxlength: 200,
       default: null,
     },
+
     address: { type: String, required: true, trim: true },
-    guardian_name: { type: String, trim: true, maxlength: 150, default: null },
-    guardian_phone: { type: String, trim: true, maxlength: 15, default: null },
-    qualification: { type: String, required: true, trim: true, maxlength: 150 },
+
+    guardian_name: {
+      type: String,
+      trim: true,
+      maxlength: 150,
+      default: null,
+    },
+
+    guardian_phone: {
+      type: String,
+      trim: true,
+      maxlength: 15,
+      default: null,
+    },
+
+    qualification: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 150,
+    },
+
     course_id: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Course',
       required: true,
     },
+
     batch_id: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Batch',
@@ -408,6 +438,7 @@ const studentSchema = new mongoose.Schema(
       required: true,
       default: 'admission',
     },
+
     stage_status: {
       type: String,
       enum: ['pending', 'in_progress', 'completed', 'blocked'],
@@ -415,7 +446,6 @@ const studentSchema = new mongoose.Schema(
       default: 'pending',
     },
 
-    // Unchanged from your version — 'deactive' replaced with 'blocked'
     status: {
       type: String,
       enum: ['active', 'completed', 'left', 'tc_issued', 'blocked'],
@@ -430,49 +460,66 @@ const studentSchema = new mongoose.Schema(
       ref: 'User',
       required: true,
     },
-// ============================================================
-// NEW: Admission-time fee + concession choices
-// ============================================================
-admission_type: {
-  type: String,
-  enum: ['new', 'old'],
-  default: 'new',
-},
 
-payment_plan: {
-  type: String,
-  enum: ['one_time', 'installments'],
-  default: 'one_time',
-},
+    // Admission-time fee and concession choices.
+    admission_type: {
+      type: String,
+      enum: ['new', 'old'],
+      default: 'new',
+    },
 
-chosen_installment_plan_id: {
-  type: mongoose.Schema.Types.ObjectId,
-  default: null,
-},
+    payment_plan: {
+      type: String,
+      enum: ['one_time', 'installments'],
+      default: 'one_time',
+    },
 
-chosen_installment_plan_name: {
-  type: String,
-  default: null,
-},
+    chosen_installment_plan_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
+    },
 
-concession_id: {
-  type: mongoose.Schema.Types.ObjectId,
-  ref: 'ConcessionMaster',
-  default: null,
-},
-concession_applied_at: { type: Date, default: null },
-concession_applied_by: {
-  type: mongoose.Schema.Types.ObjectId,
-  ref: 'User',
-  default: null,
-},
+    chosen_installment_plan_name: {
+      type: String,
+      default: null,
+    },
 
-group_enquiry_ids: [
-  {
-    type: mongoose.Schema.Types.ObjectId,
-    ref: 'Enquiry',
-  },
-],
+    concession_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ConcessionMaster',
+      default: null,
+    },
+
+    concession_applied_at: { type: Date, default: null },
+
+    concession_applied_by: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+
+    // Group concession: selected enquiries.
+    group_enquiry_ids: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Enquiry',
+      },
+    ],
+
+    // Group concession: selected existing students.
+    group_student_ids: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Student',
+      },
+    ],
+
+    // Existing students in a group point to the group leader.
+    group_leader_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Student',
+      default: null,
+    },
   },
   { timestamps: true }
 );
@@ -481,10 +528,19 @@ studentSchema.index({ full_name: 1 });
 studentSchema.index({ phone: 1 });
 studentSchema.index({ course_id: 1, batch_id: 1 });
 
-// Helpful for group-concession rule
-studentSchema.index({ course_id: 1, batch_id: 1, concession_id: 1, status: 1 });
+// Helpful for group-concession rule.
+studentSchema.index({
+  course_id: 1,
+  batch_id: 1,
+  concession_id: 1,
+  status: 1,
+});
 
-// Index for enquiry-to-admission lookup
+// Index for enquiry-to-admission lookup.
 studentSchema.index({ source_enquiry_id: 1 });
+
+// Indexes for group lookup.
+studentSchema.index({ group_leader_id: 1 });
+studentSchema.index({ group_student_ids: 1 });
 
 module.exports = mongoose.model('Student', studentSchema);

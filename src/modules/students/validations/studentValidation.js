@@ -236,9 +236,9 @@ exports.assignCourseSchema = Joi.object({
 }).unknown(false);
 
 // ============================================================
-// 🚨 DIRECT ADMISSION — extended with fee plan + concession
+// DIRECT ADMISSION — extended with fee plan + concession
 // ============================================================
-exports.directAdmissionSchema = Joi.object({
+const directAdmissionSchema = Joi.object({
   course_id: objectId.required(),
 
   full_name: Joi.string().trim().min(2).max(150).required(),
@@ -264,7 +264,7 @@ exports.directAdmissionSchema = Joi.object({
     .allow('', null)
     .optional(),
 
-  // 🚨 NEW — admission-time fee/concession choices
+  // Admission-time fee/concession choices
   admission_type: Joi.string().valid('new', 'old').default('new'),
 
   payment_plan: Joi.string()
@@ -277,7 +277,7 @@ exports.directAdmissionSchema = Joi.object({
 
   group_enquiry_ids: Joi.array().items(objectId).optional(),
   group_student_ids: Joi.array().items(objectId).optional(),
-  
+
   admission_form: Joi.object({
     fathers_name: Joi.string().allow('', null).optional(),
     mothers_name: Joi.string().allow('', null).optional(),
@@ -308,6 +308,7 @@ exports.directAdmissionSchema = Joi.object({
 
     academic_qualification: Joi.array().items(
       Joi.object({
+         level: Joi.string().allow('', null).optional(),
         examination_passed: Joi.string().allow('', null).optional(),
         school_college: Joi.string().allow('', null).optional(),
         year_of_passing: Joi.number().integer().allow(null).optional(),
@@ -341,3 +342,65 @@ exports.directAdmissionSchema = Joi.object({
     office_use: Joi.object().unknown(true).optional(),
   }).unknown(false).optional(),
 }).unknown(false);
+
+// Export direct admission schema
+exports.directAdmissionSchema = directAdmissionSchema;
+
+// ============================================================
+// UPDATE EXISTING STUDENT ADMISSION FORM
+// PUT /students/:id/admission-form
+//
+// Expected body:
+// {
+//   student: { full_name, dob, phone, ... },
+//   admission_form: { fathers_name, academic_qualification, ... }
+// }
+// ============================================================
+
+exports.updateAdmissionFormSchema = Joi.object({
+  student: Joi.object({
+    full_name: Joi.string().trim().min(2).max(150).optional(),
+
+    dob: Joi.date().iso().less('now').optional(),
+
+    phone: Joi.string()
+      .trim()
+      .pattern(/^[0-9+\-\s()]{7,15}$/)
+      .optional(),
+
+    email: Joi.string()
+      .trim()
+      .email()
+      .max(200)
+      .allow('', null)
+      .optional(),
+
+    address: Joi.string().trim().min(1).optional(),
+
+    guardian_name: Joi.string()
+      .trim()
+      .max(150)
+      .allow('', null)
+      .optional(),
+
+    guardian_phone: Joi.string()
+      .trim()
+      .pattern(/^[0-9+\-\s()]{7,15}$/)
+      .allow('', null)
+      .optional(),
+
+    qualification: Joi.string()
+      .trim()
+      .max(150)
+      .optional(),
+  })
+    .min(1)
+    .unknown(false)
+    .optional(),
+
+  admission_form: directAdmissionSchema
+    .extract('admission_form')
+    .optional(),
+})
+  .or('student', 'admission_form')
+  .unknown(false);

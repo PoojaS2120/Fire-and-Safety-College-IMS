@@ -328,7 +328,7 @@ const academicQualificationSchema = Joi.object({
     .trim()
     .lowercase()
     .valid('10th', '12th_iti', 'diploma_degree', 'other')
-    .required(),
+    .default('10th'),
 
   examination_passed: Joi.string().trim().max(150).allow(''),
 
@@ -442,6 +442,10 @@ exports.updateEnquiryStatusSchema = Joi.object({
 exports.convertEnquirySchema = Joi.object({
 
   // Basic student details
+   // Basic student details
+  admission_type: Joi.string()
+    .valid('new')
+    .default('new'),
   dob: Joi.date().iso().less('now').optional(),
   date_of_birth: Joi.date().iso().less('now').optional(),
 

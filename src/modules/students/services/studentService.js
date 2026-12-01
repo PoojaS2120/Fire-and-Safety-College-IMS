@@ -13,7 +13,8 @@
 // const Role = require('../../rbac/models/Role');
 // const StudentFee = require('../../fees/models/StudentFee');
 // const FeeComponent = require('../../courses/models/FeeComponent');
-// const auditService = require('../../audit/services/auditService'); // 🚨 ADDED
+// const ConcessionMaster = require('../../fees/models/ConcessionMaster'); // 🚨 NEW
+// const auditService = require('../../audit/services/auditService');
 
 // function createError(statusCode, message) {
 //   const err = new Error(message);
@@ -131,8 +132,134 @@
 //   return studentId;
 // }
 
+// // ============================================================
+// // 🚨 NEW HELPERS — fee generation for admission
+// // ============================================================
+
+// const round2 = (n) => Math.round(n * 100) / 100;
+
+// const computeConcessionAmount = (baseAmount, concession, feeComponentId) => {
+//   if (!concession) return 0;
+//   const applicable =
+//     concession.applicable_to === 'all_fees' ||
+//     (Array.isArray(concession.specific_fee_ids) &&
+//       concession.specific_fee_ids.some(
+//         (id) => String(id) === String(feeComponentId)
+//       ));
+//   if (!applicable) return 0;
+//   return concession.type === 'percentage'
+//     ? round2((baseAmount * concession.value) / 100)
+//     : round2(Math.min(concession.value, baseAmount));
+// };
+
+// /**
+//  * Build StudentFee rows for a new admission.
+//  * - one_time    → 1 row per fee component using one_time_amount
+//  * - installments → N rows per fee component using the chosen plan
+//  * - concession is distributed proportionally across all rows
+//  */
+// const buildAdmissionFeeRows = ({
+//   studentId,
+//   courseId,
+//   feeComponents,
+//   paymentPlan,
+//   chosenPlanId,
+//   concession,
+// }) => {
+//   const rows = [];
+//   const today = new Date();
+
+//   for (const comp of feeComponents) {
+//     if (paymentPlan === 'one_time') {
+//       const baseAmount = Number(comp.one_time_amount);
+//       const concessionAmount = computeConcessionAmount(
+//         baseAmount,
+//         concession,
+//         comp._id
+//       );
+//       const net = round2(baseAmount - concessionAmount);
+
+//       rows.push({
+//         student_id: studentId,
+//         course_id: courseId,
+//         fee_component_id: comp._id,
+//         fee_name: comp.name,
+//         chosen_installment_plan_id: chosenPlanId, // 🚨 ADD THIS LINE
+//         original_amount: baseAmount,
+//         concession_id: concession ? concession._id : null,
+//         concession_amount: concessionAmount,
+//         concession_reason: concession ? concession.name : null,
+//         amount_due: net,
+//         amount_paid: 0,
+//         installment_number: 1,
+//         total_installments: 1,
+//         due_date: today,
+//         required_for_exam: comp.required_for_exam,
+//         status: 'pending',
+//       });
+//       continue;
+//     }
+
+//     // ===== installments =====
+//     const plan = (comp.installment_plans || []).find(
+//       (p) => String(p._id) === String(chosenPlanId)
+//     );
+//     if (!plan) continue;
+
+//     const baseTotal = Number(plan.total_amount);
+//     const concessionAmount = computeConcessionAmount(
+//       baseTotal,
+//       concession,
+//       comp._id
+//     );
+//     const netTotal = round2(baseTotal - concessionAmount);
+
+//     const baseAmounts = plan.installment_amounts.map((a) => Number(a));
+//     const baseSum = baseAmounts.reduce((s, a) => s + a, 0);
+//     if (baseSum <= 0) continue;
+
+//     const netAmounts = baseAmounts.map((a) =>
+//       round2((a / baseSum) * netTotal)
+//     );
+//     // Fix rounding remainder on the last row
+//     const netSum = netAmounts.reduce((s, a) => s + a, 0);
+//     netAmounts[netAmounts.length - 1] = round2(
+//       netAmounts[netAmounts.length - 1] + (netTotal - netSum)
+//     );
+
+//     plan.installment_amounts.forEach((_, idx) => {
+//       const daysOffset = Number(
+//         plan.due_days_from_start?.[idx] ?? idx * 30
+//       );
+//       const dueDate = new Date(today);
+//       dueDate.setDate(dueDate.getDate() + daysOffset);
+
+//       rows.push({
+//         student_id: studentId,
+//         course_id: courseId,
+//         fee_component_id: comp._id,
+//         fee_name: comp.name,
+//         original_amount: idx === 0 ? baseTotal : 0,
+//         concession_id: idx === 0 && concession ? concession._id : null,
+//         concession_amount: idx === 0 ? concessionAmount : 0,
+//         concession_reason:
+//           idx === 0 && concession ? concession.name : null,
+//         amount_due: netAmounts[idx],
+//         amount_paid: 0,
+//         installment_number: idx + 1,
+//         total_installments: plan.number_of_installments,
+//         due_date: dueDate,
+//         required_for_exam: comp.required_for_exam,
+//         status: 'pending',
+//       });
+//     });
+//   }
+
+//   return rows;
+// };
+
 // // ================= CREATE =================
-// exports.createStudent = async (data, adminId, ip = null) => { // 🚨 ADDED ip
+// exports.createStudent = async (data, adminId, ip = null) => {
 //   validateObjectId(adminId, 'creator user ID');
 
 //   const syntheticEmail = `${data.phone}@ims.com`;
@@ -175,7 +302,6 @@
 
 //     await student.save();
 
-//     // 🚨 AUDIT LOG
 //     await auditService.logAction({
 //       userId: adminId,
 //       action: 'CREATE_STUDENT',
@@ -336,14 +462,13 @@
 // };
 
 // // ================= UPDATE =================
-// exports.updateStudent = async (id, data, adminId = null, ip = null) => { // 🚨 ADDED params
+// exports.updateStudent = async (id, data, adminId = null, ip = null) => {
 //   validateObjectId(id);
 
 //   const existing = await Student.findById(id);
 
 //   if (!existing) throw createError(404, 'Student not found.');
 
-//   // 🚨 Capture old values
 //   const oldValues = existing.toObject();
 
 //   if (
@@ -382,7 +507,6 @@
 //     .populate('course_id', 'name duration status')
 //     .populate('batch_id', 'name start_date end_date status');
 
-//   // 🚨 AUDIT LOG
 //   await auditService.logAction({
 //     userId: adminId,
 //     action: 'UPDATE_STUDENT',
@@ -397,7 +521,7 @@
 // };
 
 // // ================= ASSIGN COURSE & BATCH =================
-// exports.assignCourseAndBatch = async (id, courseId, batchId, adminId = null, ip = null) => { // 🚨 ADDED params
+// exports.assignCourseAndBatch = async (id, courseId, batchId, adminId = null, ip = null) => {
 //   validateObjectId(id);
 
 //   await validateAssignments(courseId, batchId);
@@ -405,7 +529,6 @@
 //   const existing = await Student.findById(id);
 //   if (!existing) throw createError(404, 'Student not found.');
 
-//   // 🚨 Capture old values
 //   const oldValues = {
 //     course_id: existing.course_id,
 //     batch_id: existing.batch_id,
@@ -422,7 +545,6 @@
 //     .populate('course_id', 'name duration')
 //     .populate('batch_id', 'name start_date end_date');
 
-//   // 🚨 AUDIT LOG
 //   await auditService.logAction({
 //     userId: adminId,
 //     action: 'ASSIGN_COURSE_BATCH',
@@ -437,7 +559,7 @@
 // };
 
 // // ================= UPDATE STATUS =================
-// exports.updateStudentStatus = async (id, status, adminId = null, ip = null) => { // 🚨 ADDED params
+// exports.updateStudentStatus = async (id, status, adminId = null, ip = null) => {
 //   validateObjectId(id);
 
 //   const student = await Student.findById(id);
@@ -461,13 +583,11 @@
 //     );
 //   }
 
-//   // 🚨 Capture old status
 //   const oldStatus = student.status;
 
 //   student.status = status;
 //   await student.save();
 
-//   // 🚨 AUDIT LOG
 //   await auditService.logAction({
 //     userId: adminId,
 //     action: 'UPDATE_STUDENT_STATUS',
@@ -482,7 +602,7 @@
 // };
 
 // // ================= UPDATE STAGE =================
-// exports.updateStudentStage = async (id, data, userId, ip = null) => { // 🚨 ADDED ip
+// exports.updateStudentStage = async (id, data, userId, ip = null) => {
 //   validateObjectId(id);
 //   validateObjectId(userId, 'user ID');
 
@@ -507,7 +627,6 @@
 //     remarks: data.remarks || null,
 //   });
 
-//   // 🚨 AUDIT LOG
 //   await auditService.logAction({
 //     userId,
 //     action: 'UPDATE_STUDENT_STAGE',
@@ -537,19 +656,29 @@
 //     .sort({ changed_at: -1 });
 // };
 
-// // ================= DIRECT ADMISSION =================
-// exports.createDirectAdmission = async (data, staffUserId, ip = null) => { // 🚨 ADDED ip
+// // ================= DIRECT ADMISSION (UPDATED) =================
+// exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
 //   validateObjectId(staffUserId, 'staff user ID');
 
 //   if (!data || typeof data !== 'object' || Array.isArray(data)) {
 //     throw createError(400, 'Invalid admission data.');
 //   }
 
-//   if (!data.course_id || !mongoose.isValidObjectId(data.course_id)) {
+//   const {
+//     course_id,
+//     admission_type = 'new',
+//     payment_plan = 'one_time',
+//     chosen_installment_plan_id,
+//     concession_id,
+//     group_enquiry_ids = [],
+//     group_student_ids = [], // <--- ADD THIS
+//   } = data;
+
+//   if (!course_id || !mongoose.isValidObjectId(course_id)) {
 //     throw createError(400, 'Please select a valid course.');
 //   }
 
-//   const course = await Course.findById(data.course_id);
+//   const course = await Course.findById(course_id);
 
 //   if (!course || course.status !== 'active') {
 //     throw createError(400, 'Selected course is not available.');
@@ -620,6 +749,76 @@
 //     );
 //   }
 
+//   // ─── Validate concession ───
+//   let concession = null;
+//   if (concession_id) {
+//     if (!mongoose.isValidObjectId(concession_id)) {
+//       throw createError(400, 'Invalid concession ID.');
+//     }
+//     concession = await ConcessionMaster.findById(concession_id);
+//     if (!concession || concession.status !== 'active') {
+//       throw createError(404, 'Concession not found or inactive.');
+//     }
+
+//     // if (
+//     //   concession.concession_type === 'old_student' &&
+//     //   admission_type !== 'old'
+//     // ) {
+//     //   throw createError(
+//     //     400,
+//     //     'Old Student concession can only be applied to re-enrolling students.'
+//     //   );
+//     // }
+
+//     if (concession.concession_type === 'group') {
+//       const minStudents = Number(concession.min_students || 0);
+//       // CHANGE THIS:
+//       const total = group_enquiry_ids.length + group_student_ids.length + 1; 
+      
+//       if (total < minStudents) {
+//         throw createError(
+//           400,
+//           `Group concession requires at least ${minStudents} students. You selected ${total}.`
+//         );
+//       }
+
+//       const Enquiry = require('../../enquiries/models/Enquiry');
+//       const enquiries = await Enquiry.find({
+//         _id: { $in: group_enquiry_ids },
+//       });
+//       if (enquiries.length !== group_enquiry_ids.length) {
+//         throw createError(400, 'One or more group enquiries not found.');
+//       }
+//       if (enquiries.some((e) => e.status === 'converted')) {
+//         throw createError(
+//           400,
+//           'One or more group enquiries are already converted.'
+//         );
+//       }
+//     }
+//   }
+
+//   // ─── Validate payment plan ───
+//   if (payment_plan === 'installments') {
+//     if (
+//       !chosen_installment_plan_id ||
+//       !mongoose.isValidObjectId(chosen_installment_plan_id)
+//     ) {
+//       throw createError(400, 'Please select an installment plan.');
+//     }
+//     const planExists = feeComponents.some((fc) =>
+//       (fc.installment_plans || []).some(
+//         (p) => String(p._id) === String(chosen_installment_plan_id)
+//       )
+//     );
+//     if (!planExists) {
+//       throw createError(
+//         400,
+//         'Selected installment plan not found in this course.'
+//       );
+//     }
+//   }
+
 //   const syntheticEmail = `${phone}@ims.com`;
 
 //   const existingUser = await User.findOne({
@@ -637,6 +836,7 @@
 
 //   let user;
 //   let student;
+//   let feeRows = [];
 
 //   try {
 //     user = await User.create({
@@ -650,6 +850,20 @@
 //     });
 
 //     const studentId = await generateStudentId();
+
+//     // Find plan name for display
+//     let planName = null;
+//     if (payment_plan === 'installments') {
+//       for (const fc of feeComponents) {
+//         const found = (fc.installment_plans || []).find(
+//           (p) => String(p._id) === String(chosen_installment_plan_id)
+//         );
+//         if (found) {
+//           planName = found.plan_name;
+//           break;
+//         }
+//       }
+//     }
 
 //     student = await Student.create({
 //       student_id: studentId,
@@ -677,21 +891,96 @@
 //       status: 'active',
 //       admitted_on: new Date(),
 //       created_by: staffUserId,
+
+//       // 🚨 NEW admission-time fields
+//       admission_type,
+//       payment_plan,
+//       chosen_installment_plan_id:
+//         payment_plan === 'installments' ? chosen_installment_plan_id : null,
+//       chosen_installment_plan_name: planName,
+//       concession_id: concession ? concession._id : null,
+//       concession_applied_at: concession ? new Date() : null,
+//       concession_applied_by: concession ? staffUserId : null,
+//       group_enquiry_ids:
+//         concession?.concession_type === 'group' ? group_enquiry_ids : [],
+//         group_student_ids: 
+//         concession?.concession_type === 'group' ? group_student_ids : [],
 //     });
 
-//     const feeRecords = feeComponents.map((component) => ({
-//       student_id: student._id,
-//       course_id: course._id,
-//       fee_component_id: component._id,
-//       fee_name: component.name,
-//       amount_due: component.amount,
-//       amount_paid: 0,
-//       due_date: null,
-//       required_for_exam: component.required_for_exam,
-//       status: 'pending',
-//     }));
+//     // ─── Generate fee rows (NEW logic) ───
+//       feeRows = buildAdmissionFeeRows({
+//       studentId: student._id,
+//       courseId: course._id,
+//       feeComponents,
+//       paymentPlan: payment_plan,
+//       chosenPlanId: chosen_installment_plan_id,
+//       concession,
+//     });
 
-//     await StudentFee.insertMany(feeRecords);
+//     if (!feeRows.length) {
+//       throw createError(400, 'No fee rows could be generated for this plan.');
+//     }
+
+//     await StudentFee.insertMany(feeRows);
+
+//         // ─── Link existing students to this admission group ───
+//     if (
+//       concession?.concession_type === 'group' &&
+//       group_student_ids.length > 0
+//     ) {
+//       // Link them by setting a group_leader_id to the CURRENT student
+//       await Student.updateMany(
+//         { _id: { $in: group_student_ids } },
+//         { 
+//           $set: { 
+//             group_leader_id: student._id 
+//           } 
+//         }
+//       );
+//     }
+    
+//        // ─── Mark group enquiries converted ───
+//     if (
+//       concession?.concession_type === 'group' &&
+//       group_enquiry_ids.length > 0
+//     ) {
+//       const Enquiry = require('../../enquiries/models/Enquiry');
+//       await Enquiry.updateMany(
+//         { _id: { $in: group_enquiry_ids } },
+//         {
+//           $set: {
+//             status: 'converted',
+//             converted_student_id: student._id,
+//           },
+//         }
+//       );
+//     }
+
+//     // ─── NEW: Link existing students to this admission group ───
+//     if (
+//       concession?.concession_type === 'group' &&
+//       group_student_ids.length > 0
+//     ) {
+//       // You might need to create an AdmissionGroup here if you have that model, 
+//       // otherwise just tag the students with the new student's ID or group ID.
+//       // If you DO have the AdmissionGroup model from the previous messages:
+//       /*
+//       const AdmissionGroup = require('../../enquiries/models/AdmissionGroup');
+//       const group = await AdmissionGroup.findById(...); // Or create it
+//       */
+      
+//       // For now, if you are just using an array on the student:
+//       await Student.updateMany(
+//         { _id: { $in: group_student_ids } },
+//         { 
+//           $set: { 
+//             // You need a field on the Student model to track this. 
+//             // If you don't have one, you can skip this update or add 
+//             // `admission_group_id: student._id` to your Student schema.
+//           } 
+//         }
+//       );
+//     }
 
 //     await StudentStageHistory.create({
 //       student_id: student._id,
@@ -703,7 +992,6 @@
 //       remarks: 'Direct admission without enquiry.',
 //     });
 
-//     // 🚨 AUDIT LOG
 //     await auditService.logAction({
 //       userId: staffUserId,
 //       action: 'DIRECT_ADMISSION',
@@ -714,7 +1002,13 @@
 //         student_id: student.student_id,
 //         full_name: fullName,
 //         course_id: course._id,
-//         fees_generated: feeComponents.length,
+//         payment_plan,
+//         concession_id: concession?._id || null,
+//         group_count:
+//           concession?.concession_type === 'group'
+//             ? group_enquiry_ids.length + 1
+//             : 1,
+//         fees_generated: feeRows.length,
 //       },
 //       ip,
 //     });
@@ -747,6 +1041,8 @@
 //       course_id: student.course_id,
 //       lifecycle_stage: student.lifecycle_stage,
 //       source_enquiry_id: null,
+//       payment_plan: student.payment_plan,
+//       concession_id: student.concession_id,
 //     },
 //     account: {
 //       email: syntheticEmail,
@@ -754,9 +1050,11 @@
 //       temporary_password: temporaryPassword,
 //       must_change_password: true,
 //     },
-//     fees_generated: feeComponents.length,
+//     fees_generated: feeRows.length,
 //   };
 // };
+
+
 
 
 const mongoose = require('mongoose');
@@ -774,7 +1072,7 @@ const TcLc = require('../../tclc/models/TcLc');
 const Role = require('../../rbac/models/Role');
 const StudentFee = require('../../fees/models/StudentFee');
 const FeeComponent = require('../../courses/models/FeeComponent');
-const ConcessionMaster = require('../../fees/models/ConcessionMaster'); // 🚨 NEW
+const ConcessionMaster = require('../../fees/models/ConcessionMaster'); 
 const auditService = require('../../audit/services/auditService');
 
 function createError(statusCode, message) {
@@ -894,7 +1192,7 @@ async function generateStudentId() {
 }
 
 // ============================================================
-// 🚨 NEW HELPERS — fee generation for admission
+// Helpers — fee generation for admission
 // ============================================================
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -945,6 +1243,7 @@ const buildAdmissionFeeRows = ({
         course_id: courseId,
         fee_component_id: comp._id,
         fee_name: comp.name,
+        chosen_installment_plan_id: chosenPlanId, // 🚨 ADDED: Track plan ID
         original_amount: baseAmount,
         concession_id: concession ? concession._id : null,
         concession_amount: concessionAmount,
@@ -999,6 +1298,7 @@ const buildAdmissionFeeRows = ({
         course_id: courseId,
         fee_component_id: comp._id,
         fee_name: comp.name,
+        chosen_installment_plan_id: chosenPlanId, // 🚨 ADDED: Track plan ID
         original_amount: idx === 0 ? baseTotal : 0,
         concession_id: idx === 0 && concession ? concession._id : null,
         concession_amount: idx === 0 ? concessionAmount : 0,
@@ -1416,7 +1716,7 @@ exports.getStudentStageHistory = async (id) => {
     .sort({ changed_at: -1 });
 };
 
-// ================= DIRECT ADMISSION (UPDATED) =================
+// ================= DIRECT ADMISSION =================
 exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
   validateObjectId(staffUserId, 'staff user ID');
 
@@ -1431,7 +1731,7 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
     chosen_installment_plan_id,
     concession_id,
     group_enquiry_ids = [],
-    group_student_ids = [], // <--- ADD THIS
+    group_student_ids = [],
   } = data;
 
   if (!course_id || !mongoose.isValidObjectId(course_id)) {
@@ -1520,19 +1820,8 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
       throw createError(404, 'Concession not found or inactive.');
     }
 
-    // if (
-    //   concession.concession_type === 'old_student' &&
-    //   admission_type !== 'old'
-    // ) {
-    //   throw createError(
-    //     400,
-    //     'Old Student concession can only be applied to re-enrolling students.'
-    //   );
-    // }
-
     if (concession.concession_type === 'group') {
       const minStudents = Number(concession.min_students || 0);
-      // CHANGE THIS:
       const total = group_enquiry_ids.length + group_student_ids.length + 1; 
       
       if (total < minStudents) {
@@ -1652,7 +1941,7 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
       admitted_on: new Date(),
       created_by: staffUserId,
 
-      // 🚨 NEW admission-time fields
+      // Admission-time fields
       admission_type,
       payment_plan,
       chosen_installment_plan_id:
@@ -1667,8 +1956,8 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
         concession?.concession_type === 'group' ? group_student_ids : [],
     });
 
-    // ─── Generate fee rows (NEW logic) ───
-      feeRows = buildAdmissionFeeRows({
+    // ─── Generate fee rows ───
+    feeRows = buildAdmissionFeeRows({
       studentId: student._id,
       courseId: course._id,
       feeComponents,
@@ -1683,12 +1972,11 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
 
     await StudentFee.insertMany(feeRows);
 
-        // ─── Link existing students to this admission group ───
+    // ─── Link existing students to this admission group ───
     if (
       concession?.concession_type === 'group' &&
       group_student_ids.length > 0
     ) {
-      // Link them by setting a group_leader_id to the CURRENT student
       await Student.updateMany(
         { _id: { $in: group_student_ids } },
         { 
@@ -1699,7 +1987,7 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
       );
     }
     
-       // ─── Mark group enquiries converted ───
+    // ─── Mark group enquiries converted ───
     if (
       concession?.concession_type === 'group' &&
       group_enquiry_ids.length > 0
@@ -1712,32 +2000,6 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
             status: 'converted',
             converted_student_id: student._id,
           },
-        }
-      );
-    }
-
-    // ─── NEW: Link existing students to this admission group ───
-    if (
-      concession?.concession_type === 'group' &&
-      group_student_ids.length > 0
-    ) {
-      // You might need to create an AdmissionGroup here if you have that model, 
-      // otherwise just tag the students with the new student's ID or group ID.
-      // If you DO have the AdmissionGroup model from the previous messages:
-      /*
-      const AdmissionGroup = require('../../enquiries/models/AdmissionGroup');
-      const group = await AdmissionGroup.findById(...); // Or create it
-      */
-      
-      // For now, if you are just using an array on the student:
-      await Student.updateMany(
-        { _id: { $in: group_student_ids } },
-        { 
-          $set: { 
-            // You need a field on the Student model to track this. 
-            // If you don't have one, you can skip this update or add 
-            // `admission_group_id: student._id` to your Student schema.
-          } 
         }
       );
     }

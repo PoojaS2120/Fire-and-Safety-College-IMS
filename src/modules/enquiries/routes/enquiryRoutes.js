@@ -14,6 +14,10 @@ router.post('/', enquiryController.createEnquiry);
 router.get('/', enquiryController.getEnquiries);
 
 router.get('/summary', enquiryController.getEnquirySummary);
+router.get(
+  '/groups/for-applicant',
+  enquiryController.getGroupForApplicant
+);
 router.put('/:id/status', enquiryController.updateEnquiryStatus);
 router.put('/:id', enquiryController.updateEnquiry);
 
