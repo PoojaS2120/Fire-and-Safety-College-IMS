@@ -1,3 +1,4 @@
+
 // const Joi = require('joi');
 
 // const objectId = Joi.string().hex().length(24);
@@ -71,6 +72,9 @@
 //   batch_id: objectId.allow('', null).optional(),
 // }).unknown(false);
 
+// // ============================================================
+// // 🚨 DIRECT ADMISSION — extended with fee plan + concession
+// // ============================================================
 // exports.directAdmissionSchema = Joi.object({
 //   course_id: objectId.required(),
 
@@ -97,6 +101,20 @@
 //     .allow('', null)
 //     .optional(),
 
+//   // 🚨 NEW — admission-time fee/concession choices
+//   admission_type: Joi.string().valid('new', 'old').default('new'),
+
+//   payment_plan: Joi.string()
+//     .valid('one_time', 'installments')
+//     .default('one_time'),
+
+//   chosen_installment_plan_id: objectId.allow(null).optional(),
+
+//   concession_id: objectId.allow(null).optional(),
+
+//   group_enquiry_ids: Joi.array().items(objectId).optional(),
+//   group_student_ids: Joi.array().items(objectId).optional(),
+  
 //   admission_form: Joi.object({
 //     fathers_name: Joi.string().allow('', null).optional(),
 //     mothers_name: Joi.string().allow('', null).optional(),
@@ -240,6 +258,8 @@ exports.assignCourseSchema = Joi.object({
 // ============================================================
 const directAdmissionSchema = Joi.object({
   course_id: objectId.required(),
+
+  batch_id: objectId.optional(),
 
   full_name: Joi.string().trim().min(2).max(150).required(),
 
