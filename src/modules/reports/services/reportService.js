@@ -366,6 +366,149 @@ exports.getAdmissionsReport = async (query = {}) => {
 // 4. ENQUIRIES REPORT
 // ============================================================
 
+// ============================================================
+// COMMON ENQUIRY EXCEL HELPERS
+// ============================================================
+
+const getEnquiryExcelColumns = () => [
+  { header: 'Name', key: 'Name', width: 25 },
+  { header: "Father's Name", key: 'FathersName', width: 22 },
+  { header: "Mother's Name", key: 'MothersName', width: 22 },
+  { header: 'Religion', key: 'Religion', width: 15 },
+  { header: 'Caste', key: 'Caste', width: 15 },
+  { header: 'Category', key: 'Category', width: 15 },
+  { header: 'Date of Birth', key: 'DOB', width: 15 },
+  { header: 'Qualification', key: 'Qualification', width: 20 },
+  { header: 'Academic Qualification Details', key: 'AcademicDetails', width: 55 },
+  { header: 'Height (cm)', key: 'Height', width: 13 },
+  { header: 'Weight (kg)', key: 'Weight', width: 13 },
+  { header: 'Chest (cm)', key: 'Chest', width: 13 },
+  { header: 'Course Interest', key: 'Course', width: 22 },
+  { header: 'Telephone', key: 'Telephone', width: 16 },
+  { header: 'Mobile', key: 'Mobile', width: 16 },
+  { header: 'Home Mobile', key: 'HomeMobile', width: 16 },
+  { header: 'Phone (Legacy)', key: 'Phone', width: 16 },
+  { header: 'Primary Contact', key: 'PrimaryContact', width: 18 },
+  { header: 'Email', key: 'Email', width: 28 },
+  { header: 'Address', key: 'Address', width: 35 },
+  { header: 'Postal Address', key: 'PostalAddress', width: 35 },
+  { header: 'Postal PIN', key: 'PostalPIN', width: 12 },
+  { header: 'Permanent Address', key: 'PermanentAddress', width: 35 },
+  { header: 'Permanent PIN', key: 'PermanentPIN', width: 15 },
+  { header: 'Work Experience', key: 'WorkExperience', width: 25 },
+  { header: 'How Did You Know', key: 'HowDidYouKnow', width: 25 },
+  { header: 'Other Details', key: 'Other', width: 25 },
+  { header: 'Suggestion', key: 'Suggestion', width: 30 },
+  { header: 'Friend Name', key: 'FriendName', width: 22 },
+  { header: 'Friend Phone', key: 'FriendPhone', width: 16 },
+  { header: 'Remark', key: 'Remark', width: 30 },
+  { header: 'Notes', key: 'Notes', width: 30 },
+  { header: 'Source', key: 'Source', width: 18 },
+  { header: 'Status', key: 'Status', width: 18 },
+  { header: 'Group Members', key: 'GroupMembers', width: 15 },
+  { header: 'Enquiry Date', key: 'Date', width: 18 },
+  { header: 'Last Updated', key: 'UpdatedAt', width: 18 },
+];
+
+const formatEnquiryExcelDate = (value) => {
+  if (!value) return '';
+
+  const date = new Date(value);
+
+  return Number.isNaN(date.getTime())
+    ? ''
+    : date.toLocaleDateString('en-IN');
+};
+
+const formatAcademicQualifications = (qualifications = []) => {
+  if (!Array.isArray(qualifications)) return '';
+
+  return qualifications.map((item) => {
+    const level = item.level || 'Other';
+
+    return [
+      `Level: ${level}`,
+      `Examination: ${item.examination_passed || ''}`,
+      `School/College: ${item.school_college || ''}`,
+      `Year: ${item.year_of_passing ?? ''}`,
+      `Board/University: ${item.board_university || ''}`,
+      `Seat No: ${item.seat_no || ''}`,
+      `Marks: ${item.marks_obtained ?? ''}/${item.marks_out_of ?? ''}`,
+      `Percentage: ${item.percentage ?? ''}`,
+    ].join(' | ');
+  }).join('\n');
+};
+
+const mapEnquiryToExcelRow = (enquiry) => ({
+  Name: enquiry.name || '',
+  FathersName: enquiry.fathers_name || '',
+  MothersName: enquiry.mothers_name || '',
+  Religion: enquiry.religion || '',
+  Caste: enquiry.caste || '',
+  Category: enquiry.category || '',
+
+  DOB: formatEnquiryExcelDate(enquiry.date_of_birth),
+
+  Qualification: enquiry.qualification || '',
+  AcademicDetails: formatAcademicQualifications(
+    enquiry.academic_qualification
+  ),
+
+  Height: enquiry.height_cm ?? '',
+  Weight: enquiry.weight_kg ?? '',
+  Chest: enquiry.chest_cm ?? '',
+
+  Course: enquiry.course_interest_id?.name || 'N/A',
+
+  Telephone: enquiry.phone_tel || '',
+  Mobile: enquiry.mobile || '',
+  HomeMobile: enquiry.home_mobile_no || '',
+  Phone: enquiry.phone || '',
+
+  PrimaryContact:
+    enquiry.mobile ||
+    enquiry.phone ||
+    enquiry.phone_tel ||
+    enquiry.home_mobile_no ||
+    '',
+
+  Email: enquiry.email || '',
+  Address: enquiry.address || '',
+
+  PostalAddress: enquiry.postal_address?.address || '',
+  PostalPIN: enquiry.postal_address?.pin || '',
+
+  PermanentAddress: enquiry.permanent_address?.address || '',
+  PermanentPIN: enquiry.permanent_address?.pin || '',
+
+  WorkExperience: enquiry.work_experience || '',
+
+  HowDidYouKnow: Array.isArray(enquiry.how_did_you_know)
+    ? enquiry.how_did_you_know.join(', ')
+    : '',
+
+  Other: enquiry.other || '',
+  Suggestion: enquiry.suggestion || '',
+  FriendName: enquiry.friend_name || '',
+  FriendPhone: enquiry.friend_phone || '',
+  Remark: enquiry.remark || '',
+  Notes: enquiry.notes || '',
+
+  Source: enquiry.source || '',
+  Status: enquiry.status
+    ? enquiry.status.toUpperCase()
+    : '',
+
+  GroupMembers: Array.isArray(enquiry.group_members)
+    ? enquiry.group_members.length
+    : 0,
+
+  Date: formatEnquiryExcelDate(enquiry.createdAt),
+  UpdatedAt: formatEnquiryExcelDate(enquiry.updatedAt),
+});
+
+
+
 exports.getEnquiriesReport = async (query = {}) => {
   const filter = {
     ...buildDateFilter(query, 'createdAt'),
@@ -386,34 +529,18 @@ exports.getEnquiriesReport = async (query = {}) => {
     .sort({ createdAt: -1 })
     .lean();
 
-  const data = enquiries.map((enquiry) => ({
-    Name: enquiry.name,
-    Phone: enquiry.phone,
-    Course: enquiry.course_interest_id?.name || 'N/A',
-    Source: enquiry.source || 'N/A',
-    Status: enquiry.status
-      ? enquiry.status.toUpperCase()
-      : '',
-    Date: enquiry.createdAt
-      ? new Date(enquiry.createdAt).toLocaleDateString()
-      : '',
-  }));
+  const data = enquiries.map(mapEnquiryToExcelRow);
 
-  const columns = [
-    { header: 'Name', key: 'Name', width: 25 },
-    { header: 'Phone', key: 'Phone', width: 15 },
-    { header: 'Course Interest', key: 'Course', width: 20 },
-    { header: 'Source', key: 'Source', width: 15 },
-    { header: 'Status', key: 'Status', width: 12 },
-    { header: 'Date', key: 'Date', width: 15 },
-  ];
+  const columns = getEnquiryExcelColumns();
 
   return generateWorkbook(data, columns, 'Enquiries');
 };
 
+
 // ============================================================
 // ENQUIRY STATUS-WISE EXCEL REPORT
 // ============================================================
+
 
 exports.getEnquiryStatusReport = async (status, query = {}) => {
   const allowedStatuses = [
@@ -445,27 +572,7 @@ exports.getEnquiryStatusReport = async (status, query = {}) => {
     .sort({ createdAt: -1 })
     .lean();
 
-  const data = enquiries.map((enquiry) => ({
-    Name: enquiry.name || '',
-    Phone: enquiry.phone || '',
-    Course: enquiry.course_interest_id?.name || 'N/A',
-    Source: enquiry.source || 'N/A',
-    Status: enquiry.status
-      ? enquiry.status.toUpperCase()
-      : '',
-    Date: enquiry.createdAt
-      ? new Date(enquiry.createdAt).toLocaleDateString()
-      : '',
-  }));
-
-  const columns = [
-    { header: 'Name', key: 'Name', width: 25 },
-    { header: 'Phone', key: 'Phone', width: 15 },
-    { header: 'Course Interest', key: 'Course', width: 20 },
-    { header: 'Source', key: 'Source', width: 15 },
-    { header: 'Status', key: 'Status', width: 18 },
-    { header: 'Date', key: 'Date', width: 15 },
-  ];
+  const data = enquiries.map(mapEnquiryToExcelRow);
 
   const sheetNames = {
     interested: 'Interested',
@@ -475,10 +582,11 @@ exports.getEnquiryStatusReport = async (status, query = {}) => {
 
   return generateWorkbook(
     data,
-    columns,
+    getEnquiryExcelColumns(),
     sheetNames[status]
   );
-};  
+};
+ 
 // ============================================================
 // 5. STUDENTS REPORT
 // ============================================================
@@ -1601,14 +1709,7 @@ const enquiryFilter = {
   }
 
   // Common Excel columns for all enquiry worksheets
-  const enquiryColumns = [
-    { header: 'Name', key: 'Name', width: 25 },
-    { header: 'Phone', key: 'Phone', width: 15 },
-    { header: 'Course Interest', key: 'Course', width: 20 },
-    { header: 'Source', key: 'Source', width: 15 },
-    { header: 'Status', key: 'Status', width: 18 },
-    { header: 'Date', key: 'Date', width: 15 },
-  ];
+  const enquiryColumns = getEnquiryExcelColumns();
 
   // Generate each enquiry status worksheet
   for (const item of enquiryStatuses) {
@@ -1620,18 +1721,7 @@ const enquiryFilter = {
       .sort({ createdAt: -1 })
       .lean();
 
-    const data = enquiries.map((enquiry) => ({
-      Name: enquiry.name || '',
-      Phone: enquiry.phone || '',
-      Course: enquiry.course_interest_id?.name || 'N/A',
-      Source: enquiry.source || 'N/A',
-      Status: enquiry.status
-        ? enquiry.status.toUpperCase()
-        : '',
-      Date: enquiry.createdAt
-        ? new Date(enquiry.createdAt).toLocaleDateString()
-        : '',
-    }));
+    const data = enquiries.map(mapEnquiryToExcelRow);
 
     const enquiryWorkbook = generateWorkbook(
       data,
