@@ -107,7 +107,10 @@ const enquiryFields = {
 
   other: Joi.string().trim().max(1000).allow('', null),
   suggestion: Joi.string().trim().max(2000).allow('', null),
+  friend_name: Joi.string().trim().max(150).allow('', null),
+  friend_phone: Joi.string().trim().pattern(phonePattern).allow('', null),
   remark: Joi.string().trim().max(2000).allow('', null),
+  
 
   source: Joi.string().valid(
     'walk-in',

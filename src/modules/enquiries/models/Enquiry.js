@@ -265,9 +265,29 @@ const enquirySchema = new mongoose.Schema(
       default: null,
     },
 
+    // suggestion: {
+    //   type: String,
+    //   trim: true,
+    //   default: null,
+    // },
     suggestion: {
       type: String,
       trim: true,
+      default: null,
+    },
+
+    // Friend / reference who told them about us (to contact in future)
+    friend_name: {
+      type: String,
+      trim: true,
+      maxlength: 150,
+      default: null,
+    },
+
+    friend_phone: {
+      type: String,
+      trim: true,
+      maxlength: 15,
       default: null,
     },
 
