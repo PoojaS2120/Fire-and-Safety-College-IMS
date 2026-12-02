@@ -362,55 +362,28 @@ exports.updateAdmissionForm = async (req, res, next) => {
     if (req.is('multipart/form-data')) {
       if (typeof req.body?.data !== 'string') {
         await cleanupUploadedFiles(req.files);
-
-        return res.status(400).json({
-          success: false,
-          message: 'Send JSON in the "data" field.',
-        });
+        return res.status(400).json({ success: false, message: 'Send JSON in the "data" field.' });
       }
 
       try {
         body = JSON.parse(req.body.data);
       } catch (error) {
         await cleanupUploadedFiles(req.files);
-
-        return res.status(400).json({
-          success: false,
-          message: 'Invalid JSON in the "data" field.',
-        });
+        return res.status(400).json({ success: false, message: 'Invalid JSON in the "data" field.' });
       }
     }
 
     // Support flat and nested frontend payloads
-    if (
-      body &&
-      typeof body === 'object' &&
-      !Array.isArray(body) &&
-      body.student === undefined &&
-      body.admission_form === undefined
-    ) {
-      body = {
-        admission_form: body,
-      };
+    if (body && typeof body === 'object' && !Array.isArray(body) && body.student === undefined && body.admission_form === undefined) {
+      body = { admission_form: body };
     }
 
-    // Check uploaded images
     const files = req.files || {};
-
-    const hasUploadedImages = Object.values(files).some(
-      (list) => Array.isArray(list) && list.length > 0
-    );
-
-    // Check whether admission form details were provided
-    const hasAdmissionDetails =
-      body?.admission_form &&
-      typeof body.admission_form === 'object' &&
-      !Array.isArray(body.admission_form) &&
-      Object.keys(body.admission_form).length > 0;
+    const hasUploadedImages = Object.values(files).some((list) => Array.isArray(list) && list.length > 0);
+    const hasAdmissionDetails = body?.admission_form && typeof body.admission_form === 'object' && !Array.isArray(body.admission_form) && Object.keys(body.admission_form).length > 0;
 
     let data;
 
-    // IMPORTANT:
     // Allow photo/signature-only updates without admission form details.
     if (hasUploadedImages && !hasAdmissionDetails) {
       data = {
@@ -419,7 +392,6 @@ exports.updateAdmissionForm = async (req, res, next) => {
       };
     } else {
       data = validate(updateAdmissionFormSchema, body, res);
-
       if (!data) {
         await cleanupUploadedFiles(req.files);
         return;
@@ -427,65 +399,49 @@ exports.updateAdmissionForm = async (req, res, next) => {
     }
 
     // Find existing student
-    const student = await Student.findById(req.params.id).select(
-      '+admission_form.aadhaar_number'
-    );
+    const student = await Student.findById(req.params.id).select('+admission_form.aadhaar_number');
 
     if (!student) {
       await cleanupUploadedFiles(req.files);
-
-      return res.status(404).json({
-        success: false,
-        message: 'Student not found.',
-      });
+      return res.status(404).json({ success: false, message: 'Student not found.' });
     }
 
     // Update student details if provided
-    if (
-      data.student &&
-      Object.keys(data.student).length > 0
-    ) {
+    if (data.student && Object.keys(data.student).length > 0) {
       student.set(data.student);
     }
 
     // Get existing admission form
     const existingAdmissionForm = student.admission_form
-      ? (
-          typeof student.admission_form.toObject === 'function'
-            ? student.admission_form.toObject()
-            : student.admission_form
-        )
+      ? (typeof student.admission_form.toObject === 'function' ? student.admission_form.toObject() : student.admission_form)
       : {};
 
     // Preserve existing nested values
-    const updatedAdmissionForm = deepMerge(
-      existingAdmissionForm,
-      data.admission_form || {}
-    );
+    const updatedAdmissionForm = deepMerge(existingAdmissionForm, data.admission_form || {});
 
     // Process newly uploaded images
-    for (const field of [
-      'student_photo',
-      'student_signature',
-      'parent_signature',
-    ]) {
+    for (const field of ['student_photo', 'student_signature', 'parent_signature']) {
       const uploadedFile = files[field]?.[0];
 
       if (uploadedFile) {
-        processed[field] = await processAdmissionImage(
-          uploadedFile,
-          field
-        );
+        // 🚨 NEW: Delete the old image file from disk if it exists
+        const oldImage = updatedAdmissionForm.images?.[field];
+        if (oldImage?.file_path) {
+          const oldPath = path.join(uploadDir, oldImage.file_path);
+          await fs.unlink(oldPath).catch((err) => {
+            console.warn(`Could not delete old image at ${oldPath}:`, err.message);
+          });
+        }
 
-        updatedAdmissionForm.images =
-          updatedAdmissionForm.images || {};
+        // Process and save the new image
+        processed[field] = await processAdmissionImage(uploadedFile, field);
 
-        // Replace only the newly uploaded image
+        updatedAdmissionForm.images = updatedAdmissionForm.images || {};
         updatedAdmissionForm.images[field] = processed[field];
       }
     }
 
-    // Save admission form without deleting existing details/images
+    // Save admission form
     student.admission_form = updatedAdmissionForm;
     student.markModified('admission_form');
 
@@ -500,14 +456,16 @@ exports.updateAdmissionForm = async (req, res, next) => {
       data: student,
     });
   } catch (error) {
+    // Clean up newly processed images and temporary files if save fails
     await cleanupUploadedFiles(req.files);
     await cleanupProcessedImages(processed);
 
     console.error('Update admission form error:', error);
-
     next(error);
   }
 };
+
+
 
 // ================= ASSIGN COURSE & BATCH =================
 exports.assignCourseAndBatch = async (req, res, next) => {
