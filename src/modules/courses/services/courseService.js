@@ -161,7 +161,6 @@
 //   return { message: `Batch status changed to ${batch.status}`, status: batch.status };
 // };
 
-
 const Course = require('../models/Course');
 const FeeComponent = require('../models/FeeComponent');
 const Batch = require('../models/Batch');
@@ -199,7 +198,6 @@ exports.getCourses = async (query = {}) => {
     Course.countDocuments(filter),
   ]);
 
-  // total_fee uses one_time_amount now
   for (const course of courses) {
     const fees = await FeeComponent.find({
       course_id: course._id,
@@ -312,6 +310,10 @@ exports.addFeeComponent = async (courseId, feeData) => {
   const fee = await FeeComponent.create({
     ...feeData,
     course_id: courseId,
+    // Ensure these are explicitly saved
+    fee_category_id: feeData.fee_category_id,
+    payment_rule: feeData.payment_rule || null,
+    is_eligibility_gate: feeData.is_eligibility_gate ?? null,
   });
   return fee;
 };
@@ -320,7 +322,10 @@ exports.getCourseFees = async (courseId) => {
   const course = await Course.findById(courseId);
   if (!course) throw { statusCode: 404, message: 'Course not found' };
 
-  return await FeeComponent.find({ course_id: courseId }).sort({ createdAt: 1 });
+  // ✅ Populate category so frontend can resolve inherited rules
+  return await FeeComponent.find({ course_id: courseId })
+    .populate('fee_category_id')
+    .sort({ createdAt: 1 });
 };
 
 exports.updateFeeComponent = async (feeId, updateData) => {

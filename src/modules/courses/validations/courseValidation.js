@@ -1,4 +1,3 @@
-
 // const Joi = require('joi');
 
 // // ===== COURSES =====
@@ -16,18 +15,50 @@
 // }).min(1); // Requires at least one field to update
 
 // // ===== FEE COMPONENTS =====
+// // 🚨 UPDATED — supports one-time fee + custom installment plans
+
+// const installmentPlanSchema = Joi.object({
+//   plan_name: Joi.string().trim().min(1).max(100).required(),
+//   number_of_installments: Joi.number().integer().min(2).max(12).required(),
+//   total_amount: Joi.number().min(0).required(),
+//   installment_amounts: Joi.array()
+//     .items(Joi.number().min(0))
+//     .min(1)
+//     .required(),
+//   due_days_from_start: Joi.array()
+//     .items(Joi.number().integer().min(0))
+//     .optional()
+// }).unknown(false);
+
 // exports.createFeeComponentSchema = Joi.object({
 //   name: Joi.string().trim().min(2).max(100).required(),
-//   amount: Joi.number().min(0).required(),
+
+//   // 🚨 NEW — one-time payment amount
+//   one_time_amount: Joi.number().min(0).required(),
+
+//   // 🚨 NEW — installment plans (optional, array)
+//   installment_plans: Joi.array()
+//     .items(installmentPlanSchema)
+//     .optional()
+//     .default([]),
+
 //   required_for_exam: Joi.boolean().optional()
-// });
+// }).unknown(false);
 
 // exports.updateFeeComponentSchema = Joi.object({
 //   name: Joi.string().trim().min(2).max(100).optional(),
-//   amount: Joi.number().min(0).optional(),
+
+//   // 🚨 NEW
+//   one_time_amount: Joi.number().min(0).optional(),
+
+//   // 🚨 NEW
+//   installment_plans: Joi.array()
+//     .items(installmentPlanSchema)
+//     .optional(),
+
 //   required_for_exam: Joi.boolean().optional(),
 //   status: Joi.string().valid('active', 'inactive').optional()
-// }).min(1);
+// }).min(1).unknown(false);
 
 // // ===== BATCHES =====
 // exports.createBatchSchema = Joi.object({
@@ -45,8 +76,6 @@
 // }).min(1);
 
 
-
-
 const Joi = require('joi');
 
 // ===== COURSES =====
@@ -61,14 +90,13 @@ exports.updateCourseSchema = Joi.object({
   duration: Joi.string().trim().optional(),
   description: Joi.string().allow('').optional(),
   status: Joi.string().valid('active', 'inactive').optional()
-}).min(1); // Requires at least one field to update
+}).min(1);
 
 // ===== FEE COMPONENTS =====
-// 🚨 UPDATED — supports one-time fee + custom installment plans
 
 const installmentPlanSchema = Joi.object({
   plan_name: Joi.string().trim().min(1).max(100).required(),
-  number_of_installments: Joi.number().integer().min(2).max(12).required(),
+  number_of_installments: Joi.number().integer().min(2).max(4).required(),
   total_amount: Joi.number().min(0).required(),
   installment_amounts: Joi.array()
     .items(Joi.number().min(0))
@@ -81,11 +109,13 @@ const installmentPlanSchema = Joi.object({
 
 exports.createFeeComponentSchema = Joi.object({
   name: Joi.string().trim().min(2).max(100).required(),
-
-  // 🚨 NEW — one-time payment amount
   one_time_amount: Joi.number().min(0).required(),
 
-  // 🚨 NEW — installment plans (optional, array)
+  // ✅ Added missing fields
+  fee_category_id: Joi.string().hex().length(24).required(), 
+  payment_rule: Joi.string().valid('splittable', 'single', null).allow(null, ''),
+  is_eligibility_gate: Joi.boolean().allow(null),
+
   installment_plans: Joi.array()
     .items(installmentPlanSchema)
     .optional()
@@ -96,11 +126,13 @@ exports.createFeeComponentSchema = Joi.object({
 
 exports.updateFeeComponentSchema = Joi.object({
   name: Joi.string().trim().min(2).max(100).optional(),
-
-  // 🚨 NEW
   one_time_amount: Joi.number().min(0).optional(),
 
-  // 🚨 NEW
+  // ✅ Added missing fields
+  fee_category_id: Joi.string().hex().length(24).optional(),
+  payment_rule: Joi.string().valid('splittable', 'single', null).allow(null, ''),
+  is_eligibility_gate: Joi.boolean().allow(null),
+
   installment_plans: Joi.array()
     .items(installmentPlanSchema)
     .optional(),

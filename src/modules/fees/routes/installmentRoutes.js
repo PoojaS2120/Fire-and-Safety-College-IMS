@@ -40,31 +40,43 @@
 const express = require('express');
 const router = express.Router();
 const installmentController = require('../controllers/installmentController');
+const eligibilityService = require('../services/eligibilityService');
 const { verifyToken } = require('../../../middlewares/auth');
 const { authorize } = require('../../../middlewares/authorize');
 
 router.use(verifyToken);
 
-// Set the payment plan: one-time or installments (super admin sets dates + amounts)
+// Set the payment plan: one-time or installments
 router.post(
   '/generate',
   authorize('super_admin', 'office_staff'),
   installmentController.generate
 );
 
-// Apply a group concession to several students at once
-// (must stay ABOVE the /:studentId routes)
+// Group concession (must stay ABOVE /:studentId routes)
 router.post(
   '/apply-group-concession',
   authorize('super_admin', 'office_staff'),
   installmentController.applyGroupConcession
 );
 
-// Fee summary with installments + concession
+// Fee summary
 router.get(
   '/:studentId/summary',
   authorize('super_admin', 'office_staff', 'student'),
   installmentController.getSummary
+);
+
+// ✅ Eligibility check (exam gate etc.)
+router.get(
+  '/:studentId/eligibility',
+  authorize('super_admin', 'office_staff', 'student', 'faculty'),
+  async (req, res, next) => {
+    try {
+      const data = await eligibilityService.checkEligibility(req.params.studentId);
+      res.json({ success: true, data });
+    } catch (e) { next(e); }
+  }
 );
 
 // Apply concession to one student
@@ -74,7 +86,7 @@ router.post(
   installmentController.applyConcession
 );
 
-// Remove concession (the Fees screen calls the apply-concession path with DELETE)
+// Remove concession
 router.delete(
   '/:studentId/concession',
   authorize('super_admin', 'office_staff'),

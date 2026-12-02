@@ -263,6 +263,8 @@ app.use('/api/v1/audit-logs', require('./modules/audit/routes/auditRoutes'));
 // FEES
 app.use('/api/v1/fees', require('./modules/fees/routes/feeRoutes'));
 
+app.use('/api/v1/fees/categories', require('./modules/fees/routes/feeCategoryRoutes'));
+app.use('/api/v1/fees/surcharges', require('./modules/fees/routes/surchargeRoutes'));
 app.use(
   '/api/v1/fees/installments',
   require('./modules/fees/routes/installmentRoutes')
