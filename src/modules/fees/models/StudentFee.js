@@ -115,7 +115,9 @@
 // studentFeeSchema.index({ student_id: 1, status: 1 });
 // studentFeeSchema.index({ student_id: 1, due_date: 1 });
 
-// module.exports = mongoose.model('StudentFee', studentFeeSchema);
+// module.exports = mongoose.model('StudentFee', studentFeeSchema)
+// ;
+
 const mongoose = require('mongoose');
 
 const studentFeeSchema = new mongoose.Schema(
