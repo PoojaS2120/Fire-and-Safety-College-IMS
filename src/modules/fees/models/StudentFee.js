@@ -155,4 +155,33 @@ const studentFeeSchema = new mongoose.Schema(
 studentFeeSchema.index({ student_id: 1, course_id: 1 });
 studentFeeSchema.index({ student_id: 1, is_eligibility_gate: 1, status: 1 });
 
-module.exports = mongoose.model('StudentFee', studentFeeSchema);
+// module.exports = mongoose.model('StudentFee', studentFeeSchema);
+
+const StudentFee = mongoose.model('StudentFee', studentFeeSchema);
+
+// The active schema declares NO unique index on StudentFee.
+// Drop any leftover unique index created by an older schema version.
+async function dropStaleUniqueIndexes() {
+  try {
+    const indexes = await StudentFee.collection.indexes();
+    for (const idx of indexes) {
+      if (idx.unique && idx.name !== '_id_') {
+        await StudentFee.collection.dropIndex(idx.name);
+        console.log(`[StudentFee] Dropped stale unique index: ${idx.name}`);
+      }
+    }
+  } catch (err) {
+    // NamespaceNotFound = collection doesn't exist yet, nothing to clean.
+    if (err.codeName !== 'NamespaceNotFound' && err.code !== 26) {
+      console.error('[StudentFee] Index cleanup failed:', err.message);
+    }
+  }
+}
+
+if (mongoose.connection.readyState === 1) {
+  dropStaleUniqueIndexes();
+} else {
+  mongoose.connection.once('open', dropStaleUniqueIndexes);
+}
+
+module.exports = StudentFee;

@@ -9,6 +9,8 @@ const { uploadDir } = require('../../uploads/middleware/uploadMiddleware');
 const { validateFileContent } = require('../../uploads/middleware/validateFileContent');
 const enquiryService = require('../services/enquiryService');
 const admissionConversionService = require('../services/admissionConversionService');
+const ConcessionMaster = require('../../fees/models/ConcessionMaster');
+const { validateGroupMembers } = require('../services/validateGroupMembers');
 const {
   createEnquirySchema,
   updateEnquirySchema,
@@ -945,6 +947,122 @@ exports.updateAdmissionForm = async (req, res, next) => {
 
     student.set('admission_form', mergedAdmissionForm);
 
+    // STEP 4.5: Save concession details for enquiry-based admissions only
+    // Direct admissions must never enter this block.
+
+    if (enquiry) {
+      const hasConcessionData = [
+        'concession_applicable',
+        'concession_id',
+        'concession_type',
+        'group_enquiry_ids',
+        'group_student_ids',
+      ].some((field) =>
+        Object.prototype.hasOwnProperty.call(body, field)
+      );
+
+      if (hasConcessionData) {
+        const concessionApplicable =
+          body.concession_applicable !== false &&
+          body.concession_applicable !== 'false' &&
+          Boolean(body.concession_id);
+
+        // Explicitly remove concession when user selects No.
+        if (!concessionApplicable) {
+          student.set('concession_id', null);
+          student.set('concession_applied_at', null);
+          student.set('concession_applied_by', null);
+          student.set('group_enquiry_ids', []);
+          student.set('group_student_ids', []);
+          student.set('group_leader_id', null);
+        } else {
+          const concessionId = String(body.concession_id);
+
+          if (!mongoose.isValidObjectId(concessionId)) {
+            return res.status(400).json({
+              success: false,
+              message: 'Invalid concession ID.',
+            });
+          }
+
+          const concession = await ConcessionMaster.findById(concessionId);
+
+          if (!concession) {
+            return res.status(404).json({
+              success: false,
+              message: 'Selected concession was not found.',
+            });
+          }
+
+          if (concession.status !== 'active') {
+            return res.status(400).json({
+              success: false,
+              message: 'Selected concession is inactive.',
+            });
+          }
+
+          const enquiryIds = body.group_enquiry_ids || [];
+          const studentIds = body.group_student_ids || [];
+
+          if (!Array.isArray(enquiryIds) || !Array.isArray(studentIds)) {
+            return res.status(400).json({
+              success: false,
+              message: 'Group member IDs must be arrays.',
+            });
+          }
+
+          // Group concession validation
+          if (concession.concession_type === 'group') {
+            const validation = await validateGroupMembers({
+              enquiryIds,
+              studentIds,
+              concessionId,
+              currentStudentId: student._id,
+            });
+
+            if (!validation.valid) {
+              return res.status(400).json({
+                success: false,
+                message: 'Group concession validation failed.',
+                errors: validation.errors,
+              });
+            }
+
+            student.set(
+              'group_enquiry_ids',
+              validation.enquiryDocs.map((item) => item._id)
+            );
+
+            student.set(
+              'group_student_ids',
+              validation.studentDocs.map((item) => item._id)
+            );
+
+            // This admitted student is the group leader.
+            student.set('group_leader_id', null);
+          } else {
+            // Non-group concessions must not retain old group membership.
+            student.set('group_enquiry_ids', []);
+            student.set('group_student_ids', []);
+            student.set('group_leader_id', null);
+          }
+
+          student.set('concession_id', concession._id);
+          student.set('concession_applied_at', new Date());
+
+          const appliedBy = req.user?.id || req.user?._id || null;
+
+          student.set(
+            'concession_applied_by',
+            appliedBy && mongoose.isValidObjectId(appliedBy)
+              ? appliedBy
+              : null
+          );
+        }
+      }
+    }
+
+
     // STEP 5: Process image uploads
     const files = req.files || {};
 
@@ -973,29 +1091,41 @@ exports.updateAdmissionForm = async (req, res, next) => {
     await student.save();
 
     // STEP 7: Response
-    return res.status(200).json({
-      success: true,
-      message: 'Admission form updated successfully.',
-      data: {
-        enquiry_id: enquiry ? enquiry._id : null,
-        admission_source: enquiry ? 'enquiry' : 'direct',
+   
+return res.status(200).json({
+  success: true,
+  message: 'Admission form updated successfully.',
+  data: {
+    enquiry_id: enquiry ? enquiry._id : null,
+    admission_source: enquiry ? 'enquiry' : 'direct',
 
-        student: {
-          _id: student._id,
-          student_id: student.student_id,
-          full_name: student.full_name,
-          dob: student.dob,
-          phone: student.phone,
-          email: student.email,
-          address: student.address,
-          guardian_name: student.guardian_name,
-          guardian_phone: student.guardian_phone,
-          qualification: student.qualification,
-        },
+    student: {
+      _id: student._id,
+      student_id: student.student_id,
+      full_name: student.full_name,
+      dob: student.dob,
+      phone: student.phone,
+      email: student.email,
+      address: student.address,
+      guardian_name: student.guardian_name,
+      guardian_phone: student.guardian_phone,
+      qualification: student.qualification,
 
-        admission_form: student.admission_form,
-      },
-    });
+      // Concession details
+      concession_id: student.concession_id,
+      concession_applied_at: student.concession_applied_at,
+      concession_applied_by: student.concession_applied_by,
+
+      // Group concession details
+      group_enquiry_ids: student.group_enquiry_ids,
+      group_student_ids: student.group_student_ids,
+      group_leader_id: student.group_leader_id,
+    },
+
+    admission_form: student.admission_form,
+  },
+});
+
 
   } catch (error) {
 
@@ -1079,9 +1209,12 @@ exports.getGroupMembers = async (req, res, next) => {
     next(error);
   }
 };
+
+
 exports.getGroupForApplicant = async (req, res, next) => {
   try {
-    const { enquiryId, studentId } = req.query;
+    const enquiryId = req.query.enquiryId || req.query.enquiry_id;
+    const studentId = req.query.studentId || req.query.student_id;
 
     if (!enquiryId && !studentId) {
       return res.status(400).json({
@@ -1093,6 +1226,7 @@ exports.getGroupForApplicant = async (req, res, next) => {
     let applicant = null;
     let applicantType = null;
 
+    // STEP 1: Find applicant
     if (studentId) {
       applicant = await Student.findOne({
         student_id: studentId.trim(),
@@ -1126,25 +1260,86 @@ exports.getGroupForApplicant = async (req, res, next) => {
     let concessionId = applicant.concession_id || null;
     let enquiryIds = [];
     let studentIds = [];
+    let leader = null;
 
+    // STEP 2: Resolve the actual group leader
     if (applicantType === 'STUDENT') {
-      let leader = applicant;
+      leader = applicant;
 
       if (applicant.group_leader_id) {
-        leader = await Student.findById(applicant.group_leader_id).select(
-          'concession_id group_enquiry_ids group_student_ids'
+        leader = await Student.findById(
+          applicant.group_leader_id
+        ).select(
+          'student_id full_name phone concession_id group_enquiry_ids group_student_ids group_leader_id'
         );
       }
 
-      if (leader) {
-        concessionId = leader.concession_id || concessionId;
-        enquiryIds = leader.group_enquiry_ids || [];
-        studentIds = leader.group_student_ids || [];
+      if (!leader) {
+        return res.status(404).json({
+          success: false,
+          message: 'Group leader student record not found.',
+        });
       }
+
+      concessionId = leader.concession_id || concessionId;
+      enquiryIds = leader.group_enquiry_ids || [];
+      studentIds = leader.group_student_ids || [];
+
     } else {
-      enquiryIds = applicant.group_members || [];
+      // For converted enquiries, resolve the converted student.
+      if (applicant.converted_student_id) {
+        leader = await Student.findById(
+          applicant.converted_student_id
+        ).select(
+          'student_id full_name phone concession_id group_enquiry_ids group_student_ids group_leader_id'
+        );
+
+        if (leader?.group_leader_id) {
+          leader = await Student.findById(
+            leader.group_leader_id
+          ).select(
+            'student_id full_name phone concession_id group_enquiry_ids group_student_ids group_leader_id'
+          );
+        }
+
+        if (leader) {
+          concessionId = leader.concession_id || concessionId;
+          enquiryIds = leader.group_enquiry_ids || [];
+          studentIds = leader.group_student_ids || [];
+        }
+
+      } else {
+        // Find an admitted student whose group contains this enquiry.
+        const enquiryObjectId = new mongoose.Types.ObjectId(enquiryId);
+
+        leader = await Student.findOne({
+          group_enquiry_ids: enquiryObjectId,
+        }).select(
+          'student_id full_name phone concession_id group_enquiry_ids group_student_ids group_leader_id'
+        );
+
+        // If the matched student is a group member,
+        // resolve the original group leader.
+        if (leader?.group_leader_id) {
+          leader = await Student.findById(
+            leader.group_leader_id
+          ).select(
+            'student_id full_name phone concession_id group_enquiry_ids group_student_ids group_leader_id'
+          );
+        }
+
+        if (leader) {
+          concessionId = leader.concession_id || concessionId;
+          enquiryIds = leader.group_enquiry_ids || [];
+          studentIds = leader.group_student_ids || [];
+        } else {
+          // Preserve the existing enquiry-based group fallback.
+          enquiryIds = applicant.group_members || [];
+        }
+      }
     }
 
+    // STEP 3: Fetch ordinary group members
     const [enquiries, students] = await Promise.all([
       Enquiry.find({
         _id: { $in: enquiryIds },
@@ -1162,6 +1357,7 @@ exports.getGroupForApplicant = async (req, res, next) => {
         phone: item.phone,
         member_type: 'ENQUIRY',
       })),
+
       ...students.map((item) => ({
         _id: item._id,
         name: item.full_name,
@@ -1171,24 +1367,43 @@ exports.getGroupForApplicant = async (req, res, next) => {
       })),
     ];
 
+    // STEP 4: Prepare original leader separately
+    const leaderDetails = leader
+      ? {
+          _id: leader._id,
+          name: leader.full_name,
+          student_id: leader.student_id,
+          phone: leader.phone,
+          member_type: 'STUDENT',
+        }
+      : null;
+
+    // STEP 5: Fetch concession details
     let concession = null;
 
- if (concessionId) {
-  const ConcessionMaster = mongoose.model('ConcessionMaster');
+    if (concessionId) {
+      const ConcessionMaster = mongoose.model('ConcessionMaster');
 
-  concession = await ConcessionMaster.findById(concessionId).select(
-    'name concession_type min_students value type'
-  );
-}
+      concession = await ConcessionMaster.findById(concessionId).select(
+        'name concession_type min_students value type'
+      );
+    }
 
+    // STEP 6: Response
     return res.status(200).json({
       success: true,
+      message: 'Group details retrieved successfully.',
       data: {
         concession,
+        leader: leaderDetails,
         members,
+        total: members.length + (leaderDetails ? 1 : 0),
       },
     });
+
   } catch (error) {
     next(error);
   }
 };
+
+
