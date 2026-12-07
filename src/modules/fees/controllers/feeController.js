@@ -8,7 +8,8 @@
 // // ==========================================================
 // exports.generateLedger = async (req, res, next) => {
 //   try {
-//     const { studentId, courseId } = req.body;
+//     // ✅ ADD customPlan HERE
+//     const { studentId, courseId, customPlan } = req.body;
 
 //     if (!studentId || !courseId) {
 //       return res.status(400).json({
@@ -18,11 +19,12 @@
 //     }
 
 //     const result = await feeService.generateFeeLedger(
-//   studentId,
-//   courseId,
-//   req.user.id,  
-//   req.ip        
-// );
+//       studentId,
+//       courseId,
+//       req.user.id,  
+//       req.ip,
+//       customPlan       // ✅ Now it works
+//     );
 
 //     return res.status(201).json({
 //       success: true,
@@ -438,7 +440,35 @@
 //   }
 // };
 
+// // ==========================================================
+// // 12. PAYMENT HISTORY OF ONE STUDENT (Staff only)
+// //     GET /fees/payments/student/:studentId
+// //     Includes cancelled payments (status = 'cancelled')
+// // ==========================================================
+// exports.getStudentPayments = async (req, res, next) => {
+//   try {
+//     const { studentId } = req.params;
+//     if (!mongoose.Types.ObjectId.isValid(studentId)) {
+//       return res.status(400).json({ success: false, message: 'Invalid student ID' });
+//     }
 
+//     // the screens may send the student record id or the login (user) id
+//     let student = await Student.findById(studentId).select('_id');
+//     if (!student) student = await Student.findOne({ user_id: studentId }).select('_id');
+//     if (!student) {
+//       return res.status(404).json({ success: false, message: 'Student not found' });
+//     }
+
+//     const payments = await Payment.find({ student_id: student._id })
+//       .populate('created_by', 'name')
+//       .populate('cancelled_by', 'name')
+//       .sort({ payment_date: -1, createdAt: -1 });
+
+//     return res.status(200).json({ success: true, data: payments });
+//   } catch (err) {
+//     next(err);
+//   }
+// };
 
 
 
@@ -465,7 +495,7 @@ exports.generateLedger = async (req, res, next) => {
     const result = await feeService.generateFeeLedger(
       studentId,
       courseId,
-      req.user.id,  
+      req.user.id,
       req.ip,
       customPlan       // ✅ Now it works
     );
@@ -852,24 +882,55 @@ exports.getMyPayments = async (req, res, next) => {
     next(err);
   }
 };
+
 // ==========================================================
 // 11. EDIT FEE LEDGER (Staff only)
 // ==========================================================
 exports.updateFee = async (req, res, next) => {
   try {
     const { feeId } = req.params;
-    const { amount_due, due_date, required_for_exam } = req.body;
 
-    if (amount_due === undefined && due_date === undefined && required_for_exam === undefined) {
+    // ✅ ADDED: accept the new editable fields
+    const {
+      amount_due,
+      due_date,
+      required_for_exam,
+      fee_name,
+      original_amount,
+      concession_amount,
+      concession_reason,
+      concession_id,
+    } = req.body;
+
+    if (
+      amount_due === undefined &&
+      due_date === undefined &&
+      required_for_exam === undefined &&
+      fee_name === undefined &&
+      original_amount === undefined &&
+      concession_amount === undefined &&
+      concession_reason === undefined &&
+      concession_id === undefined
+    ) {
       return res.status(400).json({
         success: false,
-        message: 'At least one field to update is required (amount_due, due_date, or required_for_exam)',
+        message:
+          'At least one field to update is required (amount_due, due_date, required_for_exam, fee_name, original_amount, concession_amount, concession_reason, or concession_id)',
       });
     }
 
     const updatedFee = await feeService.updateFeeLedger(
       feeId,
-      { amount_due, due_date, required_for_exam },
+      {
+        amount_due,
+        due_date,
+        required_for_exam,
+        fee_name,
+        original_amount,
+        concession_amount,
+        concession_reason,
+        concession_id,
+      },
       req.user.id,
       req.ip
     );

@@ -227,6 +227,7 @@ const buildAdmissionFeeRows = ({
       netAmounts[netAmounts.length - 1] + (netTotal - netSum)
     );
 
+   // --- FIND THIS BLOCK ---
     plan.installment_amounts.forEach((_, idx) => {
       const daysOffset = Number(
         plan.due_days_from_start?.[idx] ?? idx * 30
@@ -234,17 +235,21 @@ const buildAdmissionFeeRows = ({
       const dueDate = new Date(today);
       dueDate.setDate(dueDate.getDate() + daysOffset);
 
+      // 🚨 REPLACE THE ROW PUSH WITH THIS:
+      const grossPerInst = baseAmounts[idx];
+      const concessionPerInst = round2(grossPerInst - netAmounts[idx]);
+
       rows.push({
         student_id: studentId,
         course_id: courseId,
         fee_component_id: comp._id,
         fee_name: comp.name,
-        chosen_installment_plan_id: chosenPlanId, // ðŸš¨ ADDED: Track plan ID
-        original_amount: idx === 0 ? baseTotal : 0,
-        concession_id: idx === 0 && concession ? concession._id : null,
-        concession_amount: idx === 0 ? concessionAmount : 0,
-        concession_reason:
-          idx === 0 && concession ? concession.name : null,
+        chosen_installment_plan_id: chosenPlanId,
+        // ✅ FIX: Save original and concession per row
+        original_amount: grossPerInst, 
+        concession_id: concession ? concession._id : null,
+        concession_amount: concessionPerInst,
+        concession_reason: concession ? concession.name : null,
         amount_due: netAmounts[idx],
         amount_paid: 0,
         installment_number: idx + 1,
