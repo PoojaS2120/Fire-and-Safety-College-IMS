@@ -671,6 +671,7 @@ const StudentStageHistory = require('../../students/models/StudentStageHistory')
 const StudentIdCounter = require('../../students/models/StudentIdCounter');
 const Course = require('../../courses/models/Course');
 const FeeComponent = require('../../courses/models/FeeComponent');
+const ConcessionMaster = require('../../fees/models/ConcessionMaster');
 const { validateGroupMembers } = require('./validateGroupMembers');
 
 function createError(statusCode, message) {
@@ -919,6 +920,727 @@ async function generateStudentId(year) {
   return studentId;
 }
 
+// exports.convertEnquiryToAdmission = async (
+//   enquiryId,
+//   admissionData = {},
+//   staffUserId
+// ) => {
+//   if (!mongoose.isValidObjectId(enquiryId)) {
+//     throw createError(400, 'Invalid enquiry ID.');
+//   }
+
+//   if (!mongoose.isValidObjectId(staffUserId)) {
+//     throw createError(400, 'Invalid staff user ID.');
+//   }
+
+//   if (
+//     !admissionData ||
+//     typeof admissionData !== 'object' ||
+//     Array.isArray(admissionData)
+//   ) {
+//     throw createError(400, 'Invalid admission data.');
+//   }
+
+//   const enquiry = await Enquiry.findById(enquiryId);
+
+//   if (!enquiry) {
+//     throw createError(404, 'Enquiry not found.');
+//   }
+
+//   if (enquiry.converted_student_id) {
+//     throw createError(409, 'This enquiry has already been converted.');
+//   }
+
+//   if (enquiry.status !== 'interested') {
+//     throw createError(
+//       400,
+//       'Only interested enquiries can be converted into admissions.'
+//     );
+//   }
+
+//   // 1. Course selection.
+//   // Keep course selection independent from group concession fetching.
+//   const selectedCourseId =
+//     admissionData.course_id || enquiry.course_interest_id;
+
+//   if (!selectedCourseId) {
+//     throw createError(400, 'Please select a course for admission.');
+//   }
+
+//   if (!mongoose.isValidObjectId(selectedCourseId)) {
+//     throw createError(400, 'Invalid course ID.');
+//   }
+
+//   const course = await Course.findById(selectedCourseId);
+
+//   if (!course || course.status !== 'active') {
+//     throw createError(400, 'Selected course is not available.');
+//   }
+
+//   // 2. Fee components.
+//   const feeComponents = await FeeComponent.find({
+//     course_id: course._id,
+//     status: 'active',
+//   });
+
+//   if (!feeComponents.length) {
+//     throw createError(
+//       400,
+//       'No active fee components are configured for this course.'
+//     );
+//   }
+//     // 2.1 Validate payment selection before creating student records.
+//   const paymentPlan = admissionData.payment_plan || 'one_time';
+
+//   if (!['one_time', 'installments'].includes(paymentPlan)) {
+//     throw createError(400, 'Invalid payment plan selected.');
+//   }
+
+//   let selectedInstallmentPlanName = null;
+
+//   if (paymentPlan === 'installments') {
+//     const selectedPlanId = admissionData.chosen_installment_plan_id;
+
+//     if (
+//       !selectedPlanId ||
+//       !mongoose.isValidObjectId(selectedPlanId)
+//     ) {
+//       throw createError(400, 'Please select a valid installment plan.');
+//     }
+
+//     // Get the selected plan name from the first active fee component.
+//     const selectedPlan = feeComponents[0].installment_plans.find(
+//       (item) => String(item._id) === String(selectedPlanId)
+//     );
+
+//     if (!selectedPlan) {
+//       throw createError(
+//         400,
+//         `Selected installment plan is not available for fee component: ${feeComponents[0].name}`
+//       );
+//     }
+
+//     selectedInstallmentPlanName = selectedPlan.plan_name;
+//   }
+//   // 3. Student role.
+//   const studentRole = await Role.findOne({ name: 'student' });
+
+//   if (!studentRole) {
+//     throw createError(
+//       500,
+//       'System error: Student role not found in database.'
+//     );
+//   }
+
+//   // 4. Extract admission details.
+//   const phone = clean(
+//     pick(
+//       admissionData.phone,
+//       admissionData.mobile_no,
+//       admissionData.admission_form?.contact_details?.mobile_no,
+//       enquiry.mobile,
+//       enquiry.phone,
+//       enquiry.phone_tel
+//     )
+//   );
+
+//   const fullName = clean(
+//     pick(admissionData.full_name, enquiry.name)
+//   );
+
+//   const dob = pick(
+//     admissionData.dob,
+//     admissionData.date_of_birth,
+//     enquiry.date_of_birth,
+//     enquiry.dob
+//   );
+
+//   const displayEmail =
+//     clean(
+//       pick(admissionData.email, enquiry.email),
+//       ''
+//     ).toLowerCase() || null;
+
+//   const admissionForm = buildAdmissionForm(admissionData, enquiry);
+
+//   const postalAddress = admissionForm.postal_address.address;
+//   const permanentAddress = admissionForm.permanent_address.address;
+
+//   const address = clean(
+//     pick(
+//       admissionData.address,
+//       postalAddress,
+//       permanentAddress,
+//       enquiry.address
+//     )
+//   );
+
+//   const qualification = clean(
+//     pick(
+//       admissionData.qualification,
+//       admissionForm.academic_qualification[0]?.examination_passed,
+//       enquiry.qualification
+//     )
+//   );
+
+//   // 5. Validations.
+//   if (!fullName) {
+//     throw createError(400, 'Student name is required.');
+//   }
+
+//   if (!phone) {
+//     throw createError(400, 'Student mobile number is required.');
+//   }
+
+//   if (!dob) {
+//     throw createError(400, 'Date of birth is required.');
+//   }
+
+//   if (!address) {
+//     throw createError(400, 'Student address is required.');
+//   }
+
+//   if (!qualification) {
+//     throw createError(400, 'Student qualification is required.');
+//   }
+
+//   if (
+//     admissionForm.aadhaar_number &&
+//     !/^[0-9]{12}$/.test(admissionForm.aadhaar_number)
+//   ) {
+//     throw createError(
+//       400,
+//       'Aadhaar number must contain exactly 12 digits.'
+//     );
+//   }
+
+//   // 6. Generate login email from the current admission phone.
+//   const normalizedPhone = String(phone).replace(/\D/g, '');
+
+//   if (!/^\d{10}$/.test(normalizedPhone)) {
+//     throw createError(400, 'Student mobile number must contain 10 digits.');
+//   }
+
+//   const syntheticEmail = `${normalizedPhone}@ims.com`;
+
+//   // 7. Check whether this login account already exists.
+//   const existingUser = await User.findOne({
+//     $or: [
+//       { email: syntheticEmail },
+//       { phone: normalizedPhone },
+//       { phone: phone },
+//     ],
+//   });
+
+//   if (existingUser) {
+//     throw createError(
+//       409,
+//       'A student account with this phone number already exists.'
+//     );
+//   }
+
+//   // --------------------------------------------------
+//   // 8. CHECK FOR AN EXISTING GROUP CONCESSION
+//   // --------------------------------------------------
+
+//   let groupContext = null;
+//   let groupLeaderUpdated = false;
+
+//   const existingGroupMember = await Student.findOne({
+//     group_enquiry_ids: enquiry._id,
+//   }).select(
+//     '_id student_id full_name concession_id group_enquiry_ids group_student_ids group_leader_id'
+//   );
+
+//   if (existingGroupMember) {
+//     let groupLeader = existingGroupMember;
+
+//     // Resolve the original leader if the matched student
+//     // is itself a member of another group.
+//     if (groupLeader.group_leader_id) {
+//       groupLeader = await Student.findById(
+//         groupLeader.group_leader_id
+//       ).select(
+//         '_id student_id full_name concession_id group_enquiry_ids group_student_ids group_leader_id'
+//       );
+//     }
+
+//     if (!groupLeader || !groupLeader.concession_id) {
+//       throw createError(
+//         409,
+//         'Existing group concession details could not be retrieved.'
+//       );
+//     }
+
+//     // Other enquiries, excluding the current enquiry.
+//     const otherEnquiryIds = (
+//       groupLeader.group_enquiry_ids || []
+//     ).filter(
+//       (id) => String(id) !== String(enquiry._id)
+//     );
+
+//     // Other admitted members.
+//     // The leader is added separately for validation.
+//     const otherStudentIds = (
+//       groupLeader.group_student_ids || []
+//     ).filter(
+//       (id) => String(id) !== String(groupLeader._id)
+//     );
+
+//     const groupValidation = await validateGroupMembers({
+//       enquiryIds: otherEnquiryIds,
+//       studentIds: [
+//         ...otherStudentIds,
+//         groupLeader._id,
+//       ],
+//       concessionId: groupLeader.concession_id,
+//     });
+
+//     if (!groupValidation.valid) {
+//       throw createError(
+//         400,
+//         groupValidation.errors.join('. ')
+//       );
+//     }
+
+//     groupContext = {
+//       leader: groupLeader,
+//       concession: groupValidation.concession,
+
+//       originalGroupEnquiryIds: [
+//         ...(groupLeader.group_enquiry_ids || []),
+//       ],
+
+//       originalGroupStudentIds: [
+//         ...(groupLeader.group_student_ids || []),
+//       ],
+//     };
+//   }
+
+//   // Resolve the concession to apply.
+//   // Existing group concession takes priority.
+//   let appliedConcession = groupContext?.concession || null;
+
+//   // For individual concessions, load the selected concession.
+//   if (!groupContext && admissionData.concession_applicable === 'yes') {
+//     const concessionId = admissionData.concession_id;
+
+//     if (!concessionId || !mongoose.isValidObjectId(concessionId)) {
+//       throw createError(400, 'Please select a valid concession.');
+//     }
+
+//     appliedConcession = await ConcessionMaster.findOne({
+//       _id: concessionId,
+//       status: 'active',
+//     });
+
+//     if (!appliedConcession) {
+//       throw createError(
+//         400,
+//         'Selected concession is not available or is inactive.'
+//       );
+//     }
+//   }
+
+//   const temporaryPassword = crypto.randomBytes(12).toString('base64url');
+
+//   let user;
+//   let student;
+//   let studentFeeRecords = [];
+
+//   try {
+//     // 9. Create User login account.
+//     user = await User.create({
+//       name: fullName,
+//       email: syntheticEmail,
+//       phone: phone,
+//       password: temporaryPassword,
+//       role: studentRole._id,
+//       is_active: true,
+//       must_change_password: true,
+//     });
+
+//     // 10. Generate student ID.
+//     const year = new Date().getFullYear();
+//     const studentId = await generateStudentId(year);
+
+//     // 11. Create Student record.
+//     student = await Student.create({
+//       student_id: studentId,
+//       user_id: user._id,
+//       full_name: fullName,
+//       dob: dob,
+//       phone: phone,
+
+//       email: displayEmail,
+
+//       address: address,
+//       guardian_name:
+//         admissionForm.fathers_name ||
+//         admissionData.guardian_name ||
+//         null,
+
+//       guardian_phone:
+//         admissionData.guardian_phone ||
+//         admissionForm.contact_details.home_mobile_no ||
+//         null,
+
+//       qualification: qualification,
+//       course_id: course._id,
+//       batch_id: null,
+//       source_enquiry_id: enquiry._id,
+// // const concessionAmount = calculateConcessionAmount(
+//       // Apply the existing group's concession.
+//       concession_id: appliedConcession
+//         ? appliedConcession._id
+//         : null,
+
+//       concession_applied_at: appliedConcession
+//         ? new Date()
+//         : null,
+
+//       concession_applied_by: appliedConcession
+//         ? staffUserId
+//         : null,
+
+//       // Keep the original leader.
+//       group_leader_id: groupContext
+//         ? groupContext.leader._id
+//         : null,
+
+//       // admission_form: admissionForm,
+//       // lifecycle_stage: 'admission',
+//       // stage_status: 'pending',
+//       admission_form: admissionForm,
+//       // Save admission-time payment selection.
+//       payment_plan: paymentPlan,
+
+//       chosen_installment_plan_id:
+//         paymentPlan === 'installments'
+//           ? admissionData.chosen_installment_plan_id
+//           : null,
+
+//       chosen_installment_plan_name:
+//         paymentPlan === 'installments'
+//           ? selectedInstallmentPlanName
+//           : null,
+
+// lifecycle_stage: 'admission',
+// stage_status: 'pending',
+//       status: 'active',
+//       admitted_on: new Date(),
+//       created_by: staffUserId,
+//     });
+
+//     // 12. Generate student fees.
+//     // const paymentPlan = admissionData.payment_plan || 'one_time';
+
+//     if (!['one_time', 'installments'].includes(paymentPlan)) {
+//       throw createError(400, 'Invalid payment plan selected.');
+//     }
+
+//     // ONE-TIME PAYMENT.
+//     if (paymentPlan === 'one_time') {
+//       const today = new Date();
+
+//       studentFeeRecords = feeComponents.map((component) => {
+//         const amount = Number(component.one_time_amount);
+
+//         if (!Number.isFinite(amount) || amount < 0) {
+//           throw createError(
+//             400,
+//             `Invalid one-time amount configured for fee component: ${component.name}`
+//           );
+//         }
+
+//         // const concessionAmount = calculateConcessionAmount(
+//         //   amount,
+//         //   groupContext?.concession,
+//         //   component._id
+//         // );
+//         const concessionAmount = calculateConcessionAmount(
+//   amount,
+//   appliedConcession,
+//   component._id
+// );
+
+//         return {
+//           student_id: student._id,
+//           course_id: course._id,
+//           fee_component_id: component._id,
+//           fee_name: component.name,
+
+//           original_amount: amount,
+//           concession_amount: concessionAmount,
+
+//           concession_id:
+//             concessionAmount > 0
+//               ? groupContext.concession._id
+//               : null,
+
+//           concession_reason:
+//             concessionAmount > 0
+//               ? groupContext.concession.name
+//               : null,
+
+//           amount_due: roundCurrency(amount - concessionAmount),
+//           amount_paid: 0,
+
+//           installment_number: 1,
+//           total_installments: 1,
+
+//           due_date: today,
+//           required_for_exam: component.required_for_exam,
+//           status: 'pending',
+//         };
+//       });
+//     }
+
+//     // INSTALLMENT PAYMENT.
+//     else {
+//       const selectedPlanId = admissionData.chosen_installment_plan_id;
+
+//       if (!selectedPlanId || !mongoose.isValidObjectId(selectedPlanId)) {
+//         throw createError(400, 'Please select a valid installment plan.');
+//       }
+
+//       studentFeeRecords = [];
+
+//       for (const component of feeComponents) {
+//         const plan = component.installment_plans.find(
+//           (item) => String(item._id) === String(selectedPlanId)
+//         );
+
+//         if (!plan) {
+//           throw createError(
+//             400,
+//             `Selected installment plan is not available for fee component: ${component.name}`
+//           );
+//         }
+
+//         if (
+//           !Array.isArray(plan.installment_amounts) ||
+//           plan.installment_amounts.length !== plan.number_of_installments
+//         ) {
+//           throw createError(
+//             400,
+//             `Invalid installment configuration for fee component: ${component.name}`
+//           );
+//         }
+
+//         const amounts = plan.installment_amounts.map(Number);
+
+//         if (
+//           amounts.some(
+//             (amount) => !Number.isFinite(amount) || amount < 0
+//           )
+//         ) {
+//           throw createError(
+//             400,
+//             `Invalid installment amount for fee component: ${component.name}`
+//           );
+//         }
+
+//         const total = amounts.reduce((sum, amount) => sum + amount, 0);
+
+//         if (Math.abs(total - Number(plan.total_amount)) > 0.01) {
+//           throw createError(
+//             400,
+//             `Installment amounts do not match the total for fee component: ${component.name}`
+//           );
+//         }
+
+//         const concessionAmount = calculateConcessionAmount(
+//           total,
+//           groupContext?.concession,
+//           component._id
+//         );
+
+//         const netTotal = roundCurrency(total - concessionAmount);
+
+//         let distributedAmount = 0;
+
+//         const discountedAmounts = amounts.map((amount, index) => {
+//           let discountedAmount;
+
+//           if (index === amounts.length - 1) {
+//             discountedAmount = roundCurrency(
+//               netTotal - distributedAmount
+//             );
+//           } else {
+//             discountedAmount = total > 0
+//               ? roundCurrency(netTotal * (amount / total))
+//               : 0;
+
+//             distributedAmount += discountedAmount;
+//           }
+
+//           return discountedAmount;
+//         });
+
+//         discountedAmounts.forEach((amount, index) => {
+//           const dueDays = Number(
+//             plan.due_days_from_start?.[index] || 0
+//           );
+
+//           const dueDate = new Date();
+//           dueDate.setDate(dueDate.getDate() + dueDays);
+
+//           studentFeeRecords.push({
+//             student_id: student._id,
+//             course_id: course._id,
+//             fee_component_id: component._id,
+//             fee_name: component.name,
+
+//             original_amount:
+//               index === 0 ? Number(plan.total_amount) : 0,
+
+//             // Store the full component concession on the first row.
+//             concession_amount:
+//               index === 0 ? concessionAmount : 0,
+
+//             concession_id:
+//               index === 0 && concessionAmount > 0
+//                 ? groupContext.concession._id
+//                 : null,
+
+//             concession_reason:
+//               index === 0 && concessionAmount > 0
+//                 ? groupContext.concession.name
+//                 : null,
+
+//             amount_due: amount,
+//             amount_paid: 0,
+
+//             installment_number: index + 1,
+//             total_installments: plan.number_of_installments,
+
+//             due_date: dueDate,
+//             required_for_exam: component.required_for_exam,
+//             status: 'pending',
+//           });
+//         });
+//       }
+//     }
+
+//     // 13. Insert generated fee records.
+//     await StudentFee.insertMany(studentFeeRecords);
+
+//     // 14. Create stage history.
+//     await StudentStageHistory.create({
+//       student_id: student._id,
+//       from_stage: null,
+//       to_stage: 'admission',
+//       stage_status: 'pending',
+//       changed_by: staffUserId,
+//       changed_at: new Date(),
+//       remarks: 'Initial admission through enquiry conversion.',
+//     });
+
+//     // --------------------------------------------------
+//     // 15. UPDATE THE ORIGINAL GROUP LEADER
+//     // --------------------------------------------------
+
+//     if (groupContext) {
+//       const leaderUpdate = await Student.updateOne(
+//         {
+//           _id: groupContext.leader._id,
+//           group_enquiry_ids: enquiry._id,
+//         },
+//         {
+//           $pull: {
+//             group_enquiry_ids: enquiry._id,
+//           },
+//           $addToSet: {
+//             group_student_ids: student._id,
+//           },
+//         }
+//       );
+
+//       if (!leaderUpdate.matchedCount) {
+//         throw createError(
+//           409,
+//           'The original group leader relationship could not be updated.'
+//         );
+//       }
+
+//       groupLeaderUpdated = true;
+//     }
+
+//     // 16. Link student to original enquiry.
+//     enquiry.converted_student_id = student._id;
+//     await enquiry.save();
+
+//   } catch (err) {
+//     // Restore the original group if conversion fails.
+//     if (groupLeaderUpdated && groupContext) {
+//       await Student.updateOne(
+//         { _id: groupContext.leader._id },
+//         {
+//           $set: {
+//             group_enquiry_ids:
+//               groupContext.originalGroupEnquiryIds,
+
+//             group_student_ids:
+//               groupContext.originalGroupStudentIds,
+//           },
+//         }
+//       ).catch(() => {});
+//     }
+
+//     // Rollback created student-related records.
+//     if (student?._id) {
+//       await StudentFee.deleteMany({
+//         student_id: student._id,
+//       }).catch(() => {});
+
+//       await StudentStageHistory.deleteMany({
+//         student_id: student._id,
+//       }).catch(() => {});
+
+//       await Student.findByIdAndDelete(student._id).catch(() => {});
+//     }
+
+//     if (user?._id) {
+//       await User.findByIdAndDelete(user._id).catch(() => {});
+//     }
+
+//     throw err;
+//   }
+
+//   // 17. Return conversion result.
+//   return {
+//     enquiry: {
+//       id: enquiry._id,
+//       status: enquiry.status,
+//       converted_student_id: student._id,
+//     },
+
+//     student: {
+//       id: student._id,
+//       student_id: student.student_id,
+//       full_name: student.full_name,
+//       email: student.email,
+//       course_id: student.course_id,
+//         payment_plan: student.payment_plan,
+//   chosen_installment_plan_id: student.chosen_installment_plan_id,
+//   chosen_installment_plan_name: student.chosen_installment_plan_name,
+//       lifecycle_stage: student.lifecycle_stage,
+//       concession_id: student.concession_id,
+//       group_leader_id: student.group_leader_id,
+//     },
+
+//     account: {
+//       email: syntheticEmail,
+//       phone: phone,
+//       temporary_password: temporaryPassword,
+//       must_change_password: true,
+//     },
+
+//     fees_generated: studentFeeRecords.length,
+//   };
+// };
+
 exports.convertEnquiryToAdmission = async (
   enquiryId,
   admissionData = {},
@@ -958,7 +1680,6 @@ exports.convertEnquiryToAdmission = async (
   }
 
   // 1. Course selection.
-  // Keep course selection independent from group concession fetching.
   const selectedCourseId =
     admissionData.course_id || enquiry.course_interest_id;
 
@@ -987,6 +1708,39 @@ exports.convertEnquiryToAdmission = async (
       400,
       'No active fee components are configured for this course.'
     );
+  }
+
+  // 2.1 Validate payment selection.
+  const paymentPlan = admissionData.payment_plan || 'one_time';
+
+  if (!['one_time', 'installments'].includes(paymentPlan)) {
+    throw createError(400, 'Invalid payment plan selected.');
+  }
+
+  let selectedInstallmentPlanName = null;
+
+  if (paymentPlan === 'installments') {
+    const selectedPlanId = admissionData.chosen_installment_plan_id;
+
+    if (
+      !selectedPlanId ||
+      !mongoose.isValidObjectId(selectedPlanId)
+    ) {
+      throw createError(400, 'Please select a valid installment plan.');
+    }
+
+    const selectedPlan = feeComponents[0].installment_plans.find(
+      (item) => String(item._id) === String(selectedPlanId)
+    );
+
+    if (!selectedPlan) {
+      throw createError(
+        400,
+        `Selected installment plan is not available for fee component: ${feeComponents[0].name}`
+      );
+    }
+
+    selectedInstallmentPlanName = selectedPlan.plan_name;
   }
 
   // 3. Student role.
@@ -1081,7 +1835,7 @@ exports.convertEnquiryToAdmission = async (
     );
   }
 
-  // 6. Generate login email from the current admission phone.
+  // 6. Generate login email.
   const normalizedPhone = String(phone).replace(/\D/g, '');
 
   if (!/^\d{10}$/.test(normalizedPhone)) {
@@ -1090,7 +1844,7 @@ exports.convertEnquiryToAdmission = async (
 
   const syntheticEmail = `${normalizedPhone}@ims.com`;
 
-  // 7. Check whether this login account already exists.
+  // 7. Check existing login account.
   const existingUser = await User.findOne({
     $or: [
       { email: syntheticEmail },
@@ -1106,10 +1860,7 @@ exports.convertEnquiryToAdmission = async (
     );
   }
 
-  // --------------------------------------------------
-  // 8. CHECK FOR AN EXISTING GROUP CONCESSION
-  // --------------------------------------------------
-
+  // 8. Check for existing group concession.
   let groupContext = null;
   let groupLeaderUpdated = false;
 
@@ -1122,8 +1873,6 @@ exports.convertEnquiryToAdmission = async (
   if (existingGroupMember) {
     let groupLeader = existingGroupMember;
 
-    // Resolve the original leader if the matched student
-    // is itself a member of another group.
     if (groupLeader.group_leader_id) {
       groupLeader = await Student.findById(
         groupLeader.group_leader_id
@@ -1139,15 +1888,12 @@ exports.convertEnquiryToAdmission = async (
       );
     }
 
-    // Other enquiries, excluding the current enquiry.
     const otherEnquiryIds = (
       groupLeader.group_enquiry_ids || []
     ).filter(
       (id) => String(id) !== String(enquiry._id)
     );
 
-    // Other admitted members.
-    // The leader is added separately for validation.
     const otherStudentIds = (
       groupLeader.group_student_ids || []
     ).filter(
@@ -1184,6 +1930,33 @@ exports.convertEnquiryToAdmission = async (
     };
   }
 
+  // 9. Resolve the concession to apply.
+  // Existing group concession takes priority.
+  let appliedConcession = groupContext?.concession || null;
+
+  if (!groupContext && admissionData.concession_applicable === 'yes') {
+    const concessionId = admissionData.concession_id;
+
+    if (
+      !concessionId ||
+      !mongoose.isValidObjectId(concessionId)
+    ) {
+      throw createError(400, 'Please select a valid concession.');
+    }
+
+    appliedConcession = await ConcessionMaster.findOne({
+      _id: concessionId,
+      status: 'active',
+    });
+
+    if (!appliedConcession) {
+      throw createError(
+        400,
+        'Selected concession is not available or is inactive.'
+      );
+    }
+  }
+
   const temporaryPassword = crypto.randomBytes(12).toString('base64url');
 
   let user;
@@ -1191,7 +1964,7 @@ exports.convertEnquiryToAdmission = async (
   let studentFeeRecords = [];
 
   try {
-    // 9. Create User login account.
+    // 10. Create User login account.
     user = await User.create({
       name: fullName,
       email: syntheticEmail,
@@ -1202,21 +1975,20 @@ exports.convertEnquiryToAdmission = async (
       must_change_password: true,
     });
 
-    // 10. Generate student ID.
+    // 11. Generate student ID.
     const year = new Date().getFullYear();
     const studentId = await generateStudentId(year);
 
-    // 11. Create Student record.
+    // 12. Create Student record.
     student = await Student.create({
       student_id: studentId,
       user_id: user._id,
       full_name: fullName,
       dob: dob,
       phone: phone,
-
       email: displayEmail,
-
       address: address,
+
       guardian_name:
         admissionForm.fathers_name ||
         admissionData.guardian_name ||
@@ -1232,25 +2004,37 @@ exports.convertEnquiryToAdmission = async (
       batch_id: null,
       source_enquiry_id: enquiry._id,
 
-      // Apply the existing group's concession.
-      concession_id: groupContext
-        ? groupContext.concession._id
+      // Individual or group concession.
+      concession_id: appliedConcession
+        ? appliedConcession._id
         : null,
 
-      concession_applied_at: groupContext
+      concession_applied_at: appliedConcession
         ? new Date()
         : null,
 
-      concession_applied_by: groupContext
+      concession_applied_by: appliedConcession
         ? staffUserId
         : null,
 
-      // Keep the original leader.
       group_leader_id: groupContext
         ? groupContext.leader._id
         : null,
 
       admission_form: admissionForm,
+
+      payment_plan: paymentPlan,
+
+      chosen_installment_plan_id:
+        paymentPlan === 'installments'
+          ? admissionData.chosen_installment_plan_id
+          : null,
+
+      chosen_installment_plan_name:
+        paymentPlan === 'installments'
+          ? selectedInstallmentPlanName
+          : null,
+
       lifecycle_stage: 'admission',
       stage_status: 'pending',
       status: 'active',
@@ -1258,12 +2042,7 @@ exports.convertEnquiryToAdmission = async (
       created_by: staffUserId,
     });
 
-    // 12. Generate student fees.
-    const paymentPlan = admissionData.payment_plan || 'one_time';
-
-    if (!['one_time', 'installments'].includes(paymentPlan)) {
-      throw createError(400, 'Invalid payment plan selected.');
-    }
+    // 13. Generate student fees.
 
     // ONE-TIME PAYMENT.
     if (paymentPlan === 'one_time') {
@@ -1281,7 +2060,7 @@ exports.convertEnquiryToAdmission = async (
 
         const concessionAmount = calculateConcessionAmount(
           amount,
-          groupContext?.concession,
+          appliedConcession,
           component._id
         );
 
@@ -1296,12 +2075,12 @@ exports.convertEnquiryToAdmission = async (
 
           concession_id:
             concessionAmount > 0
-              ? groupContext.concession._id
+              ? appliedConcession._id
               : null,
 
           concession_reason:
             concessionAmount > 0
-              ? groupContext.concession.name
+              ? appliedConcession.name
               : null,
 
           amount_due: roundCurrency(amount - concessionAmount),
@@ -1321,7 +2100,10 @@ exports.convertEnquiryToAdmission = async (
     else {
       const selectedPlanId = admissionData.chosen_installment_plan_id;
 
-      if (!selectedPlanId || !mongoose.isValidObjectId(selectedPlanId)) {
+      if (
+        !selectedPlanId ||
+        !mongoose.isValidObjectId(selectedPlanId)
+      ) {
         throw createError(400, 'Please select a valid installment plan.');
       }
 
@@ -1373,7 +2155,7 @@ exports.convertEnquiryToAdmission = async (
 
         const concessionAmount = calculateConcessionAmount(
           total,
-          groupContext?.concession,
+          appliedConcession,
           component._id
         );
 
@@ -1416,18 +2198,17 @@ exports.convertEnquiryToAdmission = async (
             original_amount:
               index === 0 ? Number(plan.total_amount) : 0,
 
-            // Store the full component concession on the first row.
             concession_amount:
               index === 0 ? concessionAmount : 0,
 
             concession_id:
               index === 0 && concessionAmount > 0
-                ? groupContext.concession._id
+                ? appliedConcession._id
                 : null,
 
             concession_reason:
               index === 0 && concessionAmount > 0
-                ? groupContext.concession.name
+                ? appliedConcession.name
                 : null,
 
             amount_due: amount,
@@ -1444,10 +2225,10 @@ exports.convertEnquiryToAdmission = async (
       }
     }
 
-    // 13. Insert generated fee records.
+    // 14. Insert generated fee records.
     await StudentFee.insertMany(studentFeeRecords);
 
-    // 14. Create stage history.
+    // 15. Create stage history.
     await StudentStageHistory.create({
       student_id: student._id,
       from_stage: null,
@@ -1458,10 +2239,7 @@ exports.convertEnquiryToAdmission = async (
       remarks: 'Initial admission through enquiry conversion.',
     });
 
-    // --------------------------------------------------
-    // 15. UPDATE THE ORIGINAL GROUP LEADER
-    // --------------------------------------------------
-
+    // 16. Update original group leader.
     if (groupContext) {
       const leaderUpdate = await Student.updateOne(
         {
@@ -1488,7 +2266,7 @@ exports.convertEnquiryToAdmission = async (
       groupLeaderUpdated = true;
     }
 
-    // 16. Link student to original enquiry.
+    // 17. Link student to original enquiry.
     enquiry.converted_student_id = student._id;
     await enquiry.save();
 
@@ -1509,7 +2287,7 @@ exports.convertEnquiryToAdmission = async (
       ).catch(() => {});
     }
 
-    // Rollback created student-related records.
+    // Rollback created records.
     if (student?._id) {
       await StudentFee.deleteMany({
         student_id: student._id,
@@ -1529,7 +2307,7 @@ exports.convertEnquiryToAdmission = async (
     throw err;
   }
 
-  // 17. Return conversion result.
+  // 18. Return conversion result.
   return {
     enquiry: {
       id: enquiry._id,
@@ -1543,6 +2321,13 @@ exports.convertEnquiryToAdmission = async (
       full_name: student.full_name,
       email: student.email,
       course_id: student.course_id,
+
+      payment_plan: student.payment_plan,
+      chosen_installment_plan_id:
+        student.chosen_installment_plan_id,
+      chosen_installment_plan_name:
+        student.chosen_installment_plan_name,
+
       lifecycle_stage: student.lifecycle_stage,
       concession_id: student.concession_id,
       group_leader_id: student.group_leader_id,

@@ -2025,15 +2025,15 @@ exports.applyConcession = async (
     throw createError(404, 'Concession not found or inactive.');
   }
 
-  if (
-    concession.concession_type === 'old_student' &&
-    student.admission_type !== 'old'
-  ) {
-    throw createError(
-      400,
-      'Old Student concession can only be applied to re-enrolling students.'
-    );
-  }
+  // if (
+  //   concession.concession_type === 'old_student' &&
+  //   student.admission_type !== 'old'
+  // ) {
+  //   throw createError(
+  //     400,
+  //     'Old Student concession can only be applied to re-enrolling students.'
+  //   );
+  // }
 
   const paid = await StudentFee.findOne({
     student_id: studentId,

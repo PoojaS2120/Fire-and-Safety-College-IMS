@@ -73,10 +73,12 @@
 // }).unknown(false);
 
 // // ============================================================
-// // 🚨 DIRECT ADMISSION — extended with fee plan + concession
+// // DIRECT ADMISSION — extended with fee plan + concession
 // // ============================================================
-// exports.directAdmissionSchema = Joi.object({
+// const directAdmissionSchema = Joi.object({
 //   course_id: objectId.required(),
+
+//   batch_id: objectId.optional(),
 
 //   full_name: Joi.string().trim().min(2).max(150).required(),
 
@@ -101,7 +103,7 @@
 //     .allow('', null)
 //     .optional(),
 
-//   // 🚨 NEW — admission-time fee/concession choices
+//   // Admission-time fee/concession choices
 //   admission_type: Joi.string().valid('new', 'old').default('new'),
 
 //   payment_plan: Joi.string()
@@ -114,7 +116,7 @@
 
 //   group_enquiry_ids: Joi.array().items(objectId).optional(),
 //   group_student_ids: Joi.array().items(objectId).optional(),
-  
+
 //   admission_form: Joi.object({
 //     fathers_name: Joi.string().allow('', null).optional(),
 //     mothers_name: Joi.string().allow('', null).optional(),
@@ -145,6 +147,7 @@
 
 //     academic_qualification: Joi.array().items(
 //       Joi.object({
+//          level: Joi.string().allow('', null).optional(),
 //         examination_passed: Joi.string().allow('', null).optional(),
 //         school_college: Joi.string().allow('', null).optional(),
 //         year_of_passing: Joi.number().integer().allow(null).optional(),
@@ -179,6 +182,45 @@
 //   }).unknown(false).optional(),
 // }).unknown(false);
 
+// // Export direct admission schema
+// exports.directAdmissionSchema = directAdmissionSchema;
+
+// // ============================================================
+// // UPDATE EXISTING STUDENT ADMISSION FORM
+// // PUT /students/:id/admission-form
+// //
+// // Expected body:
+// // {
+// //   student: { full_name, dob, phone, ... },
+// //   admission_form: { fathers_name, academic_qualification, ... }
+// // }
+// // ============================================================
+// exports.updateAdmissionFormSchema = Joi.object({
+//   student: Joi.object({
+//     full_name: Joi.string().trim().min(2).max(150).optional(),
+//     dob: Joi.date().iso().less('now').optional(),
+//     phone: Joi.string().trim().pattern(/^[0-9+\-\s()]{7,15}$/).optional(),
+//     email: Joi.string().trim().email().max(200).allow('', null).optional(),
+//     address: Joi.string().trim().min(1).optional(),
+//     guardian_name: Joi.string().trim().max(150).allow('', null).optional(),
+//     guardian_phone: Joi.string().trim().pattern(/^[0-9+\-\s()]{7,15}$/).allow('', null).optional(),
+//     qualification: Joi.string().trim().max(150).optional(),
+//   })
+//     .min(1)
+//     .unknown(false)
+//     .optional(),
+
+//   admission_form: Joi.object({
+//     // ... include all your other admission_form fields here (fathers_name, etc.)
+//     // For brevity, you can just use .unknown(true) if you don't want to list them all
+//     images: Joi.object().unknown(true).optional(), // 🚨 ALLOW IMAGES
+//   })
+//     .unknown(true) // 🚨 ALLOW OTHER FIELDS TO PREVENT FUTURE 400 ERRORS
+//     .optional(),
+// })
+//   .or('student', 'admission_form')
+//   .unknown(false);
+
 
 const Joi = require('joi');
 
@@ -191,7 +233,6 @@ const LIFECYCLE_STAGES = [
 ];
 const STAGE_STATUSES = ['pending', 'in_progress', 'completed', 'blocked'];
 
-// ===== REPLACED 'deactive' WITH 'blocked' =====
 const STUDENT_STATUSES = ['active', 'completed', 'left', 'tc_issued', 'blocked'];
 
 // CREATE — student_id is auto-generated
@@ -224,7 +265,6 @@ exports.updateStudentSchema = Joi.object({
   batch_id: objectId.allow('', null).optional(),
 }).min(1).unknown(false);
 
-// ===== USES UPDATED STUDENT_STATUSES (with 'blocked') =====
 exports.updateStudentStatusSchema = Joi.object({
   status: Joi.string().valid(...STUDENT_STATUSES).required(),
 }).unknown(false);
@@ -287,6 +327,11 @@ const directAdmissionSchema = Joi.object({
   // Admission-time fee/concession choices
   admission_type: Joi.string().valid('new', 'old').default('new'),
 
+  // Concession applicability: defaults to no concession
+  concession_applicable: Joi.string()
+    .valid('yes', 'no')
+    .default('no'),
+
   payment_plan: Joi.string()
     .valid('one_time', 'installments')
     .default('one_time'),
@@ -328,7 +373,7 @@ const directAdmissionSchema = Joi.object({
 
     academic_qualification: Joi.array().items(
       Joi.object({
-         level: Joi.string().allow('', null).optional(),
+        level: Joi.string().allow('', null).optional(),
         examination_passed: Joi.string().allow('', null).optional(),
         school_college: Joi.string().allow('', null).optional(),
         year_of_passing: Joi.number().integer().allow(null).optional(),
@@ -369,12 +414,6 @@ exports.directAdmissionSchema = directAdmissionSchema;
 // ============================================================
 // UPDATE EXISTING STUDENT ADMISSION FORM
 // PUT /students/:id/admission-form
-//
-// Expected body:
-// {
-//   student: { full_name, dob, phone, ... },
-//   admission_form: { fathers_name, academic_qualification, ... }
-// }
 // ============================================================
 exports.updateAdmissionFormSchema = Joi.object({
   student: Joi.object({
@@ -392,11 +431,9 @@ exports.updateAdmissionFormSchema = Joi.object({
     .optional(),
 
   admission_form: Joi.object({
-    // ... include all your other admission_form fields here (fathers_name, etc.)
-    // For brevity, you can just use .unknown(true) if you don't want to list them all
-    images: Joi.object().unknown(true).optional(), // 🚨 ALLOW IMAGES
+    images: Joi.object().unknown(true).optional(),
   })
-    .unknown(true) // 🚨 ALLOW OTHER FIELDS TO PREVENT FUTURE 400 ERRORS
+    .unknown(true)
     .optional(),
 })
   .or('student', 'admission_form')

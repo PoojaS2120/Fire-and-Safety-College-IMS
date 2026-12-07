@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const sharp = require('sharp');
 const Student = require('../../students/models/Student');
+const FeeComponent = require('../../courses/models/FeeComponent');
 const { uploadDir } = require('../../uploads/middleware/uploadMiddleware');
 const { validateFileContent } = require('../../uploads/middleware/validateFileContent');
 const enquiryService = require('../services/enquiryService');
@@ -299,80 +300,86 @@ exports.getAdmissionPrefill = async (req, res, next) => {
   }
 };
 // GET CONVERTED STUDENT ADMISSION FORM
-exports.getAdmissionForm = async (req, res, next) => {
-  try {
-    const { id } = req.params;
+// exports.getAdmissionForm = async (req, res, next) => {
+//   try {
+//     const { id } = req.params;
 
-    if (!mongoose.isValidObjectId(id)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid enquiry ID.',
-      });
-    }
+//     if (!mongoose.isValidObjectId(id)) {
+//       return res.status(400).json({
+//         success: false,
+//         message: 'Invalid enquiry ID.',
+//       });
+//     }
 
-    // Find enquiry
-    const enquiry = await Enquiry.findById(id).select(
-      'name status converted_student_id'
-    );
+//     // Find enquiry
+//     const enquiry = await Enquiry.findById(id).select(
+//       'name status converted_student_id'
+//     );
 
-    if (!enquiry) {
-      return res.status(404).json({
-        success: false,
-        message: 'Enquiry not found.',
-      });
-    }
+//     if (!enquiry) {
+//       return res.status(404).json({
+//         success: false,
+//         message: 'Enquiry not found.',
+//       });
+//     }
 
-    if (!enquiry.converted_student_id) {
-      return res.status(404).json({
-        success: false,
-        message: 'This enquiry has not been converted into an admission.',
-      });
-    }
+//     if (!enquiry.converted_student_id) {
+//       return res.status(404).json({
+//         success: false,
+//         message: 'This enquiry has not been converted into an admission.',
+//       });
+//     }
 
-    // Fetch admission data from Student collection
-    const student = await Student.findById(enquiry.converted_student_id)
-      .select('+admission_form.aadhaar_number')
-      .populate('course_id', 'name')
-      .populate('batch_id', 'name')
-      .lean();
+//     // Fetch admission data from Student collection
+//     const student = await Student.findById(enquiry.converted_student_id)
+//       .select('+admission_form.aadhaar_number')
+//       .populate('course_id', 'name')
+//       .populate('batch_id', 'name')
+//       .lean();
 
-    if (!student) {
-      return res.status(404).json({
-        success: false,
-        message: 'Converted student record not found.',
-      });
-    }
+//     if (!student) {
+//       return res.status(404).json({
+//         success: false,
+//         message: 'Converted student record not found.',
+//       });
+//     }
 
-    return res.status(200).json({
-      success: true,
-      message: 'Admission form retrieved successfully.',
-      data: {
-        enquiry_id: enquiry._id,
-        student: {
-          _id: student._id,
-          student_id: student.student_id,
-          full_name: student.full_name,
-          dob: student.dob,
-          phone: student.phone,
-          email: student.email,
-          address: student.address,
-          guardian_name: student.guardian_name,
-          guardian_phone: student.guardian_phone,
-          qualification: student.qualification,
-          course: student.course_id,
-          batch: student.batch_id,
-          admitted_on: student.admitted_on,
-        },
-        admission_form: student.admission_form || {},
-      },
-    });
-  } catch (error) {
-    next(error);
-  }
-};
+//     return res.status(200).json({
+//       success: true,
+//       message: 'Admission form retrieved successfully.',
+//       data: {
+//         enquiry_id: enquiry._id,
+//         student: {
+//           _id: student._id,
+//           student_id: student.student_id,
+//           full_name: student.full_name,
+//           dob: student.dob,
+//           phone: student.phone,
+//           email: student.email,
+//           address: student.address,
+//           guardian_name: student.guardian_name,
+//           guardian_phone: student.guardian_phone,
+//           qualification: student.qualification,
+//           course: student.course_id,
+//           batch: student.batch_id,
+//           admitted_on: student.admitted_on,
+//           payment_plan: student.payment_plan || 'one_time',
+// chosen_installment_plan_id:
+//   student.chosen_installment_plan_id || null,
+// chosen_installment_plan_name:
+//   student.chosen_installment_plan_name || null,
+//         },
+//         admission_form: student.admission_form || {},
+//       },
+//     });
+//   } catch (error) {
+//     next(error);
+//   }
+// };
 
 
 // SHARED HELPER: FETCH ADMISSION FORM DATA
+
 const fetchAdmissionFormData = async (id) => {
   if (!mongoose.isValidObjectId(id)) {
     const error = new Error('Invalid admission record ID.');
@@ -380,7 +387,7 @@ const fetchAdmissionFormData = async (id) => {
     throw error;
   }
 
-  // First check whether this ID belongs to an enquiry
+  // Check whether this ID belongs to an enquiry.
   const enquiry = await Enquiry.findById(id).select(
     'name status converted_student_id'
   );
@@ -388,7 +395,6 @@ const fetchAdmissionFormData = async (id) => {
   let studentId;
 
   if (enquiry) {
-    // Existing enquiry-based admission workflow
     if (!enquiry.converted_student_id) {
       const error = new Error(
         'This enquiry has not been converted into an admission.'
@@ -399,15 +405,19 @@ const fetchAdmissionFormData = async (id) => {
 
     studentId = enquiry.converted_student_id;
   } else {
-    // Direct admission: ID belongs to a Student
+    // Direct admission: ID belongs to Student collection.
     studentId = id;
   }
 
-  // Fetch student admission data
+  // Fetch student admission data, including concession details.
   const student = await Student.findById(studentId)
     .select('+admission_form.aadhaar_number')
     .populate('course_id', 'name')
     .populate('batch_id', 'name')
+    .populate(
+      'concession_id',
+      'name type value concession_type min_students applicable_to specific_fee_ids'
+    )
     .lean();
 
   if (!student) {
@@ -417,6 +427,8 @@ const fetchAdmissionFormData = async (id) => {
     error.statusCode = 404;
     throw error;
   }
+
+  const concession = student.concession_id || null;
 
   return {
     enquiry_id: enquiry ? enquiry._id : null,
@@ -433,14 +445,36 @@ const fetchAdmissionFormData = async (id) => {
       guardian_name: student.guardian_name,
       guardian_phone: student.guardian_phone,
       qualification: student.qualification,
+
       course: student.course_id,
       batch: student.batch_id,
       admitted_on: student.admitted_on,
+
+      // Payment details.
+      payment_plan: student.payment_plan || 'one_time',
+      chosen_installment_plan_id:
+        student.chosen_installment_plan_id || null,
+      chosen_installment_plan_name:
+        student.chosen_installment_plan_name || null,
+
+      // Concession details.
+      concession_id: concession?._id || null,
+      concession: concession,
+      concession_type: concession?.concession_type || '',
+      concession_applicable: concession ? 'yes' : 'no',
+      concession_applied_at: student.concession_applied_at || null,
+      concession_applied_by: student.concession_applied_by || null,
+
+      // Group concession details.
+      group_enquiry_ids: student.group_enquiry_ids || [],
+      group_student_ids: student.group_student_ids || [],
+      group_leader_id: student.group_leader_id || null,
     },
 
     admission_form: student.admission_form || {},
   };
 };
+
 
 // GET ADMISSION FORM IMAGE
 exports.getAdmissionFormImage = async (req, res, next) => {
@@ -534,6 +568,7 @@ exports.getAdmissionFormImage = async (req, res, next) => {
 };
 
 // GET CONVERTED STUDENT ADMISSION FORM
+
 exports.getAdmissionForm = async (req, res, next) => {
   try {
     const data = await fetchAdmissionFormData(req.params.id);
@@ -554,6 +589,7 @@ exports.getAdmissionForm = async (req, res, next) => {
     next(error);
   }
 };
+
 
 
 // DOWNLOAD ADMISSION FORM JSON
@@ -904,7 +940,140 @@ exports.updateAdmissionForm = async (req, res, next) => {
         student.set(field, body.student[field]);
       }
     }
+      // STEP 3.5: Update payment selection for enquiry-based admissions only.
+// Direct admission payment handling remains unchanged.
 
+if (enquiry) {
+  const incomingStudent = body.student || {};
+
+  const hasPaymentSelection =
+    Object.prototype.hasOwnProperty.call(
+      incomingStudent,
+      'payment_plan'
+    ) ||
+    Object.prototype.hasOwnProperty.call(
+      incomingStudent,
+      'chosen_installment_plan_id'
+    ) ||
+    Object.prototype.hasOwnProperty.call(
+      body,
+      'payment_plan'
+    ) ||
+    Object.prototype.hasOwnProperty.call(
+      body,
+      'chosen_installment_plan_id'
+    );
+
+  if (hasPaymentSelection) {
+    const paymentPlan =
+      incomingStudent.payment_plan ??
+      body.payment_plan ??
+      student.payment_plan ??
+      'one_time';
+
+    if (!['one_time', 'installments'].includes(paymentPlan)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid payment plan selected.',
+      });
+    }
+
+    // ONE-TIME PAYMENT
+    if (paymentPlan === 'one_time') {
+      student.payment_plan = 'one_time';
+      student.chosen_installment_plan_id = null;
+      student.chosen_installment_plan_name = null;
+    }
+
+    // INSTALLMENT PAYMENT
+    else {
+      const selectedPlanId =
+        incomingStudent.chosen_installment_plan_id ??
+        body.chosen_installment_plan_id ??
+        student.chosen_installment_plan_id;
+
+      if (
+        !selectedPlanId ||
+        !mongoose.isValidObjectId(selectedPlanId)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Please select a valid installment plan.',
+        });
+      }
+
+      const feeComponents = await FeeComponent.find({
+        course_id: student.course_id,
+        status: 'active',
+      });
+
+      if (!feeComponents.length) {
+        return res.status(400).json({
+          success: false,
+          message: 'No active fee components are configured for this course.',
+        });
+      }
+
+      let selectedPlanName = null;
+
+      for (const component of feeComponents) {
+        const plan = component.installment_plans.find(
+          (item) => String(item._id) === String(selectedPlanId)
+        );
+
+        if (!plan) {
+          return res.status(400).json({
+            success: false,
+            message: `Selected installment plan is not available for fee component: ${component.name}`,
+          });
+        }
+
+        if (
+          !Array.isArray(plan.installment_amounts) ||
+          plan.installment_amounts.length !== plan.number_of_installments
+        ) {
+          return res.status(400).json({
+            success: false,
+            message: `Invalid installment configuration for fee component: ${component.name}`,
+          });
+        }
+
+        const amounts = plan.installment_amounts.map(Number);
+
+        if (
+          amounts.some(
+            (amount) => !Number.isFinite(amount) || amount < 0
+          )
+        ) {
+          return res.status(400).json({
+            success: false,
+            message: `Invalid installment amounts for fee component: ${component.name}`,
+          });
+        }
+
+        const total = amounts.reduce(
+          (sum, amount) => sum + amount,
+          0
+        );
+
+        if (Math.abs(total - Number(plan.total_amount)) > 0.01) {
+          return res.status(400).json({
+            success: false,
+            message: `Installment total mismatch for fee component: ${component.name}`,
+          });
+        }
+
+        if (!selectedPlanName) {
+          selectedPlanName = plan.plan_name;
+        }
+      }
+
+      student.payment_plan = 'installments';
+      student.chosen_installment_plan_id = selectedPlanId;
+      student.chosen_installment_plan_name = selectedPlanName;
+    }
+  }
+}
     // STEP 4: Allowed admission form fields
     const allowedAdmissionFields = [
       'fathers_name',
@@ -1110,7 +1279,11 @@ return res.status(200).json({
       guardian_name: student.guardian_name,
       guardian_phone: student.guardian_phone,
       qualification: student.qualification,
-
+      payment_plan: student.payment_plan || 'one_time',
+chosen_installment_plan_id:
+  student.chosen_installment_plan_id || null,
+chosen_installment_plan_name:
+  student.chosen_installment_plan_name || null,
       // Concession details
       concession_id: student.concession_id,
       concession_applied_at: student.concession_applied_at,
