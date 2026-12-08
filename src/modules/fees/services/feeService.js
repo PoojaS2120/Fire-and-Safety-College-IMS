@@ -2307,10 +2307,20 @@ exports.generateReceiptPDF = async (paymentId) => {
 
 // ================= 6. PENDING FEES LIST =================
 
+// exports.getPendingFeesList = async () => {
+//   const fees = await StudentFee.find({
+//     status: { $ne: 'paid' }
+//   })
+//     .populate('student_id', 'full_name phone student_id')
+//     .populate('course_id', 'name');
+
+//   return fees.filter(fee => fee.student_id !== null);
+// };
 exports.getPendingFeesList = async () => {
   const fees = await StudentFee.find({
     status: { $ne: 'paid' }
   })
+    .sort({ createdAt: -1, _id: -1 })   // ✅ ADD THIS: newest first
     .populate('student_id', 'full_name phone student_id')
     .populate('course_id', 'name');
 
