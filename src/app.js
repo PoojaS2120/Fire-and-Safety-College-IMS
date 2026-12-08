@@ -282,6 +282,9 @@ app.use('/api/v1/library', require('./modules/library/routes/libraryRoutes'));
 // NOTICES
 app.use('/api/v1/notices', require('./modules/notices/routes/noticeRoutes'));
 
+// 👈 ADDED NOTIFICATIONS HERE
+app.use('/api/v1/notifications', require('./modules/notifications/routes/notificationRoutes'));
+
 // ACADEMICS
 app.use(
   '/api/v1/class-schedules',

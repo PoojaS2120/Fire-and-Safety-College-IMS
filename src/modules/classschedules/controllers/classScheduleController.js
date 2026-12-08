@@ -1,5 +1,6 @@
 const classScheduleService = require('../services/classScheduleService');
 const classScheduleImportService = require('../services/classScheduleImportService');
+const notificationService = require('../../notifications/services/notificationService');
 
 const {
   createScheduleSchema,
@@ -21,6 +22,16 @@ exports.createSchedule = async (req, res, next) => {
     }
 
     const schedule = await classScheduleService.createSchedule(value, req.user);
+
+    // 👈 TRIGGER NOTIFICATION
+    if (schedule && schedule.batch_id) {
+      await notificationService.sendToBatch(schedule.batch_id, {
+        title: `📅 Class Scheduled: ${schedule.subject?.name || 'Class'}`,
+        message: `A new class has been scheduled for ${new Date(schedule.date).toLocaleDateString()} at ${schedule.start_time || schedule.time}.`,
+        type: 'schedule',
+        action_url: '/class-schedule',
+      });
+    }
 
     return res.status(201).json({
       success: true,
