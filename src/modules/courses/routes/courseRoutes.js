@@ -1,4 +1,32 @@
 
+// const express = require('express');
+// const router = express.Router();
+// const courseController = require('../controllers/courseController');
+// const { verifyToken } = require('../../../middlewares/auth');
+// const { authorize } = require('../../../middlewares/authorize');
+
+// // ===== SPECIFIC ROUTES FIRST (Must be before /:courseId) =====
+// router.put('/fee-components/:feeId', verifyToken, authorize('super_admin'), courseController.updateFeeComponent);
+// router.patch('/fee-components/:feeId/status', verifyToken, authorize('super_admin'), courseController.toggleFeeStatus);
+
+// // ===== COURSE ROUTES =====
+// router.post('/', verifyToken, authorize('super_admin'), courseController.createCourse);
+// router.get('/', verifyToken, courseController.getCourses);
+// router.put('/:courseId', verifyToken, authorize('super_admin'), courseController.updateCourse);
+// router.patch('/:courseId/status', verifyToken, authorize('super_admin'), courseController.toggleCourseStatus);
+
+// // ===== NESTED FEE COMPONENT ROUTES =====
+// router.post('/:courseId/fee-components', verifyToken, authorize('super_admin'), courseController.addFeeComponent);
+// router.get('/:courseId/fee-components', verifyToken, courseController.getCourseFees);
+
+// // ===== NESTED BATCH ROUTES =====
+// router.post('/:courseId/batches', verifyToken, authorize('super_admin'), courseController.createBatch);
+// router.get('/:courseId/batches', verifyToken, courseController.getBatches);
+// router.put('/:courseId/batches/:batchId', verifyToken, authorize('super_admin'), courseController.updateBatch);
+// router.patch('/:courseId/batches/:batchId/status', verifyToken, authorize('super_admin'), courseController.toggleBatchStatus);
+
+// module.exports = router;
+
 const express = require('express');
 const router = express.Router();
 const courseController = require('../controllers/courseController');
@@ -18,6 +46,9 @@ router.patch('/:courseId/status', verifyToken, authorize('super_admin'), courseC
 // ===== NESTED FEE COMPONENT ROUTES =====
 router.post('/:courseId/fee-components', verifyToken, authorize('super_admin'), courseController.addFeeComponent);
 router.get('/:courseId/fee-components', verifyToken, courseController.getCourseFees);
+
+router.get('/:courseId/installment-plans', verifyToken, courseController.getCoursePlans);
+router.put('/:courseId/installment-plans', verifyToken, authorize('super_admin'), courseController.saveCoursePlans);
 
 // ===== NESTED BATCH ROUTES =====
 router.post('/:courseId/batches', verifyToken, authorize('super_admin'), courseController.createBatch);

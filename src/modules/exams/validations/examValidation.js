@@ -170,6 +170,9 @@ const bulkMarksSchema = Joi.object({
 }).unknown(false);
 
 const updateMarkSchema = Joi.object({
+  // ✅ Added status so frontend can mark a single student absent
+  status: Joi.string().valid('present', 'absent').optional(),
+  
   marks_obtained: Joi.number().min(0).required(),
 
   remarks: Joi.string()
