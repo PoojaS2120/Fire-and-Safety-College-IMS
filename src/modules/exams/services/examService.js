@@ -565,6 +565,10 @@ exports.enterBulkMarks = async (id, entries, user, ip) => {
 // 7. UPDATE INDIVIDUAL STUDENT MARKS
 // =====================================================
 
+// =====================================================
+// 7. UPDATE INDIVIDUAL STUDENT MARKS (Updated for Single Entry)
+// =====================================================
+
 exports.updateStudentMark = async (
   examId,
   studentId,
@@ -576,23 +580,54 @@ exports.updateStudentMark = async (
 
   checkPermission(exam, user);
 
-  validateMarks(data.marks_obtained, exam.max_marks);
+  // Only validate marks if the student is NOT absent
+  if (data.status !== 'absent') {
+    validateMarks(data.marks_obtained, exam.max_marks);
+  }
 
-  const mark = await getMarkRecord(exam._id, studentId);
+  const students = await validateStudents(exam, [studentId]);
+  const student = students[0];
 
-  const oldValues = mark.toObject();
-
-  mark.history.push({
-    old_marks: mark.marks_obtained,
-    new_marks: Number(data.marks_obtained),
-    old_remarks: mark.remarks || '',
-    new_remarks: data.remarks ?? mark.remarks ?? '',
-    changed_by: user.id,
-    changed_at: new Date(),
-    change_source: 'manual',
+  // ✅ Find existing record, or create a new one if it doesn't exist
+  let mark = await ExamMark.findOne({
+    exam_id: exam._id,
+    student_id: student._id,
   });
 
-  mark.marks_obtained = Number(data.marks_obtained);
+  const isNew = !mark;
+
+  if (isNew) {
+    mark = new ExamMark({
+      exam_id: exam._id,
+      student_id: student._id,
+      entered_by: user.id,
+    });
+  }
+
+  const oldValues = isNew ? null : mark.toObject();
+
+  const oldMarks = mark.marks_obtained ?? 0;
+  const oldRemarks = mark.remarks || '';
+
+  // Determine the new status and marks
+  const newStatus = data.status || mark.status || 'present';
+  const newMarks = newStatus === 'absent' ? 0 : Number(data.marks_obtained);
+
+  // Push history only if it's an existing record
+  if (!isNew) {
+    mark.history.push({
+      old_marks: oldMarks,
+      new_marks: newMarks,
+      old_remarks: oldRemarks,
+      new_remarks: data.remarks ?? oldRemarks,
+      changed_by: user.id,
+      changed_at: new Date(),
+      change_source: 'manual',
+    });
+  }
+
+  mark.status = newStatus;
+  mark.marks_obtained = newMarks;
 
   if (data.remarks !== undefined) {
     mark.remarks = data.remarks;
@@ -604,7 +639,7 @@ exports.updateStudentMark = async (
 
   await writeAudit(
     user,
-    'UPDATE',
+    isNew ? 'CREATE' : 'UPDATE',
     'ExamMark',
     mark._id,
     oldValues,
@@ -614,7 +649,6 @@ exports.updateStudentMark = async (
 
   return mark;
 };
-
 // =====================================================
 // 8. DELETE INDIVIDUAL STUDENT MARKS
 // =====================================================
