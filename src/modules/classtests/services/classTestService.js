@@ -139,12 +139,12 @@ const validateReferences = async (data, facultyId) => {
     fail(400, 'Invalid or inactive faculty');
   }
 
-  await checkFacultyAssignment(
-    facultyId,
-    data.course_id,
-    data.batch_id,
-    data.subject
-  );
+  // await checkFacultyAssignment(
+  //   facultyId,
+  //   data.course_id,
+  //   data.batch_id,
+  //   data.subject
+  // );
 
   if (Number(data.passing_marks) > Number(data.max_marks)) {
     fail(400, 'Passing marks cannot exceed maximum marks');
