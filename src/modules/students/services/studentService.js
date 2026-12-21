@@ -6,6 +6,7 @@
 // const StudentIdCounter = require('../models/StudentIdCounter');
 // const User = require('../../auth/models/User');
 // const Course = require('../../courses/models/Course');
+// const totalPlanService = require('../../courses/services/totalPlanService');
 // const Batch = require('../../courses/models/Batch');
 // const FacultyAssignment = require('../../faculty/models/FacultyAssignment');
 // const BookIssue = require('../../library/models/BookIssue');
@@ -165,9 +166,24 @@
 //   paymentPlan,
 //   chosenPlanId,
 //   concession,
+//   coursePlan = null,
 // }) => {
 //   const rows = [];
 //   const today = new Date();
+
+//   // Total-fee plan: split every installment across ALL fee components.
+//   if (paymentPlan === 'installments' && coursePlan) {
+//     return totalPlanService.buildTotalPlanFeeRows({
+//       studentId,
+//       courseId,
+//       components: feeComponents,
+//       plan: coursePlan,
+//       concession,
+//       computeConcession: computeConcessionAmount,
+//       rowStyle: 'first_row',
+//       startDate: today,
+//     });
+//   }
 
 //   for (const comp of feeComponents) {
 //     if (paymentPlan === 'one_time') {
@@ -695,7 +711,7 @@
 //   const feeComponents = await FeeComponent.find({
 //     course_id: course._id,
 //     status: 'active',
-//   });
+//   }).populate('fee_category_id', 'default_payment_rule');
 
 //   if (!feeComponents.length) {
 //     throw createError(
@@ -803,7 +819,9 @@
 //     ) {
 //       throw createError(400, 'Please select an installment plan.');
 //     }
-//     const planExists = feeComponents.some((fc) =>
+//     const planExists =
+//       !!totalPlanService.findCoursePlan(course, chosen_installment_plan_id) ||
+//       feeComponents.some((fc) =>
 //       (fc.installment_plans || []).some(
 //         (p) => String(p._id) === String(chosen_installment_plan_id)
 //       )
@@ -851,7 +869,9 @@
 //     // Find plan name for display
 //     let planName = null;
 //     if (payment_plan === 'installments') {
-//       for (const fc of feeComponents) {
+//       const coursePlanForName = totalPlanService.findCoursePlan(course, chosen_installment_plan_id);
+//       if (coursePlanForName) planName = coursePlanForName.plan_name;
+//       for (const fc of planName ? [] : feeComponents) {
 //         const found = (fc.installment_plans || []).find(
 //           (p) => String(p._id) === String(chosen_installment_plan_id)
 //         );
@@ -912,6 +932,7 @@
 //       paymentPlan: payment_plan,
 //       chosenPlanId: chosen_installment_plan_id,
 //       concession,
+//       coursePlan: totalPlanService.findCoursePlan(course, chosen_installment_plan_id),
 //     });
 
 //     if (!feeRows.length) {
@@ -1023,6 +1044,7 @@
 //     fees_generated: feeRows.length,
 //   };
 // };
+
 const mongoose = require('mongoose');
 const crypto = require('crypto');
 
@@ -1406,7 +1428,13 @@ exports.getStudents = async (query, user) => {
     filter.batch_id = actualBatchId;
   }
 
-  if (user && user.role === 'faculty') {
+  // Faculty are limited to the batches they are assigned to, unless they have been
+  // given the "Students -> View" permission (LIST-only faculty stay batch-scoped).
+  const canViewAllStudents = (user?.permissions || []).some(
+    (p) => p === '*' || p === 'students.students.view'
+  );
+
+  if (user && user.role === 'faculty' && !canViewAllStudents) {
     const assignments = await FacultyAssignment.find({
       faculty_id: user.id,
     }).select('batch_id');
