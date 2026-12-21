@@ -1,3 +1,4 @@
+
 // // src/config/permissionCatalog.js
 // // SINGLE SOURCE OF TRUTH for every permission in IMS.
 // // Shape:  module -> page -> (optional) tabs -> actions
@@ -112,6 +113,7 @@
 
 // module.exports = { modules, systemRoles, code, slug, CRUD };
 
+// config/permissionCatalog.js
 const CRUD = ['CREATE', 'VIEW', 'UPDATE', 'DELETE'];
 
 const slug = (s) =>
@@ -150,6 +152,8 @@ const modules = [
     tab('Default Setting'),
   ]),
 
+  M('STUDY MATERIAL', 'Material Distribution', 'Academics', ['VIEW', 'CREATE', 'UPDATE', 'EXPORT']),   // NEW
+
   // ---------- Exams ----------
   M('EXAMS', 'Results', 'Exams', ['VIEW', 'PUBLISH']),
   M('EXAMS', 'Class Tests', 'Exams', [...CRUD, 'ENTER_MARKS', 'HISTORY', 'IMPORT', 'EXPORT', 'INSIGHTS']),
@@ -160,10 +164,14 @@ const modules = [
   M('ENQUIRIES', 'Enquiries', 'Admissions', [...CRUD, 'CONVERT'], [tab('NEW'), tab('CONVERTED')]),
   M('STUDENTS', 'Students', 'Students', ['CREATE', 'VIEW', 'UPDATE', 'LIST', 'VERIFY']),   // LIST = list only (faculty need it); VERIFY = verify documents; documents upload/delete use UPDATE
   M('TC/LC', 'TC/LC', 'Students', ['CREATE', 'VIEW', 'APPROVE', 'REJECT']),
+  M('ICARDS', 'ICards', 'Students', CRUD),   // NEW (code: icards.icards.*)
 
   // ---------- Finance ----------
   M('FEES', 'Fees', 'Finance', ['CREATE', 'VIEW', 'UPDATE', 'CANCEL'], [tab('PENDING FEES'), tab('RECENT PAYMENTS')]),
   M('FEE CATEGORY', 'Fee Category', 'Finance', CRUD),
+
+  M('FEES', 'Concessions', 'Finance', CRUD),   // NEW (code: fees.concessions.*)
+  M('ACCOUNTS', 'Create Account', 'Finance', ['CREATE', 'VIEW', 'UPDATE', 'VERIFY']),
 
   // ---------- Library ----------
   M('LIBRARY', 'Books', 'Library', CRUD),
@@ -189,14 +197,18 @@ const systemRoles = {
     { module: 'COURSE MASTER', pages: ['Courses', 'Faculty Assignments'], actions: ['VIEW'] },
     { module: 'COURSE MASTER', pages: ['Subjects'] },
     { module: 'COURSE MASTER', pages: ['Class Schedules'], actions: ['VIEW', 'IMPORT'] },
-    { module: 'STUDY MATERIAL', actions: ['VIEW'] },
+    { module: 'STUDY MATERIAL', pages: ['Study Material'], actions: ['VIEW'] },   // not Material Distribution (admin ticks that per user)
     { module: 'EXAMS', pages: ['Results', 'Exams'], actions: ['VIEW'] },
     { module: 'EXAMS', pages: ['Class Tests'], actions: ['VIEW', 'EXPORT'] },
     { module: 'EXAMS', pages: ['Exam Forms'], actions: ['CREATE', 'VIEW'] },
     { module: 'ENQUIRIES' },
     { module: 'STUDENTS' },
     { module: 'TC/LC' },
+
     { module: 'FEES', actions: ['CREATE', 'VIEW', 'UPDATE'] },
+
+    { module: 'FEES', pages: ['Fees'], actions: ['CREATE', 'VIEW', 'UPDATE'] },   // not Concessions (admin ticks that per user)
+
     { module: 'FEE CATEGORY' },
     { module: 'LIBRARY', actions: ['VIEW'] },
     { module: 'REPORTS' },
@@ -207,7 +219,7 @@ const systemRoles = {
     { module: 'NOTICES', actions: ['VIEW'] },
     { module: 'COURSE MASTER', pages: ['Courses', 'Subjects', 'Faculty Assignments'], actions: ['VIEW'] },
     { module: 'COURSE MASTER', pages: ['Class Schedules'], actions: ['CREATE', 'VIEW', 'UPDATE'] },
-    { module: 'STUDY MATERIAL' },
+    { module: 'STUDY MATERIAL', pages: ['Study Material'] },   // CHANGED: faculty does not get Material Distribution by default
     { module: 'EXAMS', pages: ['Class Tests', 'Exams'] },
     { module: 'EXAMS', pages: ['Results', 'Exam Forms'], actions: ['VIEW'] },
     { module: 'STUDENTS', pages: ['Students'], actions: ['LIST'] },

@@ -974,3 +974,36 @@ exports.getStudentPayments = async (req, res, next) => {
     next(err);
   }
 };
+// ==========================================================
+// EDIT STUDENT TOTAL FEE (Super Admin only)
+// PUT /fees/student/:studentId/total-fee
+// ==========================================================
+exports.updateStudentTotalFee = async (req, res, next) => {
+  try {
+    const { studentId } = req.params;
+    const { total_fee, reason } = req.body;
+
+    if (total_fee === undefined || total_fee === null || total_fee === '') {
+      return res.status(400).json({ success: false, message: 'total_fee is required' });
+    }
+    if (typeof reason !== 'string' || !reason.trim()) {
+      return res.status(400).json({ success: false, message: 'Reason for change is required' });
+    }
+
+    const data = await feeService.updateStudentTotalFee(
+      studentId,
+      total_fee,
+      reason.trim(),
+      req.user.id,
+      req.ip
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: 'Total fee updated successfully',
+      data,
+    });
+  } catch (err) {
+    next(err);
+  }
+};

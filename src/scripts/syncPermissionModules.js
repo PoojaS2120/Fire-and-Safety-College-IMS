@@ -1,8 +1,17 @@
+
 // scripts/syncPermissionModules.js
 require('dotenv').config();
 const mongoose = require('mongoose');
 const Permission = require('../models/Permission');
 const Role = require('../models/Role');
+
+
+// scripts/syncPermissionModules.js
+require('dotenv').config();
+const mongoose = require('mongoose');
+const Permission = require('../modules/rbac/models/Permission');
+const Role = require('../modules/rbac/models/Role');
+
 const { modules, systemRoles, code } = require('../config/permissionCatalog');
 
 const TARGET_MODULES = ['FEE CATEGORY', 'STUDY MATERIAL'];

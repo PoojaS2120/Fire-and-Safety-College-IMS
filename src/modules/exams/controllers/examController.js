@@ -3,10 +3,18 @@ const examService = require('../services/examService');
 
 
 // Helper: extract authenticated user and request IP
-const getRequestContext = req => ({
+// const getRequestContext = req => ({
+//   user: {
+//     id: req.user.id,
+//     role: req.user.role,
+//   },
+//   ip: req.ip,
+// });
+const getRequestContext = (req) => ({
   user: {
     id: req.user.id,
     role: req.user.role,
+    permissions: req.user.permissions || [],
   },
   ip: req.ip,
 });

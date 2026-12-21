@@ -335,6 +335,8 @@ app.use('/api/v1/dashboard', require('./modules/dashboard/routes/dashboardRoutes
 
 app.use('/api/v1/reports', require('./modules/reports/routes/reportRoutes'));
 
+app.use('/api/v1/accounts', require('./modules/accounts/routes/accountRoutes'));
+
 // permission
 app.use('/api/v1/rbac', require('./modules/rbac/routes/rbacRoutes'));
 

@@ -4,3 +4,4 @@ node_modules/
 /uploads/
 /private_uploads/
 .DS_Store
+/secure_uploads/

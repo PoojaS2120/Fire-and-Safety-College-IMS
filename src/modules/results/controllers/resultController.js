@@ -1,9 +1,9 @@
-
 const resultService = require('../services/resultService');
 
-const getUser = req => ({
+const getUser = (req) => ({
   id: req.user.id,
   role: req.user.role,
+  permissions: req.user.permissions || [],
 });
 
 // =====================================================

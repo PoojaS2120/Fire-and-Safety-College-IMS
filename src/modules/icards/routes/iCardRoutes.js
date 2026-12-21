@@ -62,11 +62,80 @@
 
 
 
+// const express = require('express');
+// const router = express.Router();
+
+// const { verifyToken } = require('../../../middlewares/auth');
+// const { authorize } = require('../../../middlewares/authorize');
+// const validate = require('../../../middlewares/validate'); // Ensure path is correct
+
+// const iCardController = require('../controllers/iCardController');
+// const {
+//   createICardSchema,
+//   updateICardSchema,
+//   listSavedICardsSchema,
+//   listICardStudentsSchema
+// } = require('../validations/iCardValidation');
+
+// router.use(verifyToken);
+
+// // ================= SAVED I-CARDS =================
+// router.route('/')
+//   .get(
+//     authorize('super_admin', 'office_staff'),
+//     validate(listSavedICardsSchema, 'query'),
+//     iCardController.getAllICards
+//   )
+//   .post(
+//     authorize('super_admin', 'office_staff'),
+//     validate(createICardSchema),
+//     iCardController.createICard
+//   );
+
+// // ================= STUDENT SELECTION & PREVIEW =================
+// router.get(
+//   '/students',
+//   authorize('super_admin', 'office_staff'),
+//   validate(listICardStudentsSchema, 'query'),
+//   iCardController.getICardStudents
+// );
+
+// router.get(
+//   '/students/:studentId',
+//   authorize('super_admin', 'office_staff'),
+//   iCardController.getICardByStudentId
+// );
+
+// router.get(
+//   '/students/:studentId/photo',
+//   authorize('super_admin', 'office_staff'),
+//   iCardController.getICardPhoto
+// );
+
+// // ================= SINGLE SAVED I-CARD =================
+// router.route('/:id')
+//   .get(
+//     authorize('super_admin', 'office_staff'),
+//     iCardController.getICardById
+//   )
+//   .put(
+//     authorize('super_admin', 'office_staff'),
+//     validate(updateICardSchema),
+//     iCardController.updateICard
+//   )
+//   .delete(
+//     authorize('super_admin'),
+//     iCardController.deleteICard
+//   );
+
+// module.exports = router;
+
+
 const express = require('express');
 const router = express.Router();
 
 const { verifyToken } = require('../../../middlewares/auth');
-const { authorize } = require('../../../middlewares/authorize');
+const { authorize, authorizeOrPermission } = require('../../../middlewares/authorize');
 const validate = require('../../../middlewares/validate'); // Ensure path is correct
 
 const iCardController = require('../controllers/iCardController');
@@ -82,12 +151,12 @@ router.use(verifyToken);
 // ================= SAVED I-CARDS =================
 router.route('/')
   .get(
-    authorize('super_admin', 'office_staff'),
+    authorizeOrPermission('icards.icards.view', 'super_admin', 'office_staff'),
     validate(listSavedICardsSchema, 'query'),
     iCardController.getAllICards
   )
   .post(
-    authorize('super_admin', 'office_staff'),
+    authorizeOrPermission('icards.icards.create', 'super_admin', 'office_staff'),
     validate(createICardSchema),
     iCardController.createICard
   );
@@ -95,36 +164,36 @@ router.route('/')
 // ================= STUDENT SELECTION & PREVIEW =================
 router.get(
   '/students',
-  authorize('super_admin', 'office_staff'),
+  authorizeOrPermission('icards.icards.view', 'super_admin', 'office_staff'),
   validate(listICardStudentsSchema, 'query'),
   iCardController.getICardStudents
 );
 
 router.get(
   '/students/:studentId',
-  authorize('super_admin', 'office_staff'),
+  authorizeOrPermission('icards.icards.view', 'super_admin', 'office_staff'),
   iCardController.getICardByStudentId
 );
 
 router.get(
   '/students/:studentId/photo',
-  authorize('super_admin', 'office_staff'),
+  authorizeOrPermission('icards.icards.view', 'super_admin', 'office_staff'),
   iCardController.getICardPhoto
 );
 
 // ================= SINGLE SAVED I-CARD =================
 router.route('/:id')
   .get(
-    authorize('super_admin', 'office_staff'),
+    authorizeOrPermission('icards.icards.view', 'super_admin', 'office_staff'),
     iCardController.getICardById
   )
   .put(
-    authorize('super_admin', 'office_staff'),
+    authorizeOrPermission('icards.icards.update', 'super_admin', 'office_staff'),
     validate(updateICardSchema),
     iCardController.updateICard
   )
   .delete(
-    authorize('super_admin'),
+    authorizeOrPermission('icards.icards.delete', 'super_admin'),
     iCardController.deleteICard
   );
 
