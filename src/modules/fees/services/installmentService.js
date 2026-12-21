@@ -2811,24 +2811,57 @@ exports.generateWithInstallments = async (
     );
   }
 
-  // Transaction
-  const session = await mongoose.startSession();
+  // // Transaction
+  // const session = await mongoose.startSession();
+
+  // try {
+  //   await session.withTransaction(async () => {
+  //     await StudentFee.deleteMany(
+  //       {
+  //         student_id: studentId,
+  //         course_id: courseId,
+  //         amount_paid: 0,
+  //       },
+  //       { session }
+  //     );
+
+  //     await StudentFee.insertMany(allRows, { session });
+  //   });
+  // } finally {
+  //   session.endSession();
+  // }
+    // No-transaction version: insert the new rows first, then delete the old
+  // unpaid rows. If anything fails, the new rows are removed and the old
+  // ledger stays exactly as it was.
+  const oldRows = await StudentFee.find({
+    student_id: studentId,
+    course_id: courseId,
+    amount_paid: 0,
+  })
+    .select('_id')
+    .lean();
+
+  const oldIds = oldRows.map((r) => r._id);
+
+  // give every new row its _id up front so we can remove them on failure
+  const newIds = allRows.map((row) => {
+    row._id = new mongoose.Types.ObjectId();
+    return row._id;
+  });
 
   try {
-    await session.withTransaction(async () => {
-      await StudentFee.deleteMany(
-        {
-          student_id: studentId,
-          course_id: courseId,
-          amount_paid: 0,
-        },
-        { session }
-      );
+    await StudentFee.insertMany(allRows);
 
-      await StudentFee.insertMany(allRows, { session });
-    });
-  } finally {
-    session.endSession();
+    if (oldIds.length) {
+      await StudentFee.deleteMany({ _id: { $in: oldIds } });
+    }
+  } catch (err) {
+    try {
+      await StudentFee.deleteMany({ _id: { $in: newIds } });
+    } catch (cleanupErr) {
+      console.error('REGENERATE_LEDGER_CLEANUP_FAILED:', cleanupErr);
+    }
+    throw err;
   }
 
   if (adminId) {

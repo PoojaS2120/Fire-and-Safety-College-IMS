@@ -1,18 +1,11 @@
-
 const Joi = require('joi');
 
-const objectId = Joi.string()
-  .hex()
-  .length(24);
+const objectId = Joi.string().hex().length(24);
 
 const createExamSchema = Joi.object({
   title: Joi.string().trim().max(120).required(),
 
-  description: Joi.string()
-    .trim()
-    .max(1000)
-    .allow('')
-    .optional(),
+  description: Joi.string().trim().max(1000).allow('').optional(),
 
   course_id: objectId.required(),
 
@@ -42,31 +35,17 @@ const createExamSchema = Joi.object({
     .max(Joi.ref('max_marks'))
     .required(),
 
-  duration_minutes: Joi.number()
-    .integer()
-    .min(1)
-    .allow(null)
-    .optional(),
+  duration_minutes: Joi.number().integer().min(1).allow(null).optional(),
 
   status: Joi.string()
-    .valid(
-      'draft',
-      'scheduled',
-      'ongoing',
-      'completed',
-      'cancelled',
-      'archived'
-    )
+    .valid('draft', 'scheduled', 'ongoing', 'completed', 'cancelled', 'archived')
     .optional(),
 }).unknown(false);
 
 const updateExamSchema = Joi.object({
   title: Joi.string().trim().max(120),
 
-  description: Joi.string()
-    .trim()
-    .max(1000)
-    .allow(''),
+  description: Joi.string().trim().max(1000).allow(''),
 
   course_id: objectId,
 
@@ -76,7 +55,7 @@ const updateExamSchema = Joi.object({
 
   subject: Joi.string().trim().max(100),
 
-  exam_type: Joi.string().valid('oral', 'written', 'practical' , 'online'),
+  exam_type: Joi.string().valid('oral', 'written', 'practical', 'online'),
 
   exam_date: Joi.date().iso(),
 
@@ -88,10 +67,7 @@ const updateExamSchema = Joi.object({
 
   passing_marks: Joi.number().min(0),
 
-  duration_minutes: Joi.number()
-    .integer()
-    .min(1)
-    .allow(null),
+  duration_minutes: Joi.number().integer().min(1).allow(null),
 
   status: Joi.string().valid(
     'draft',
@@ -106,34 +82,29 @@ const updateExamSchema = Joi.object({
   .unknown(false);
 
 const listExamSchema = Joi.object({
-  course_id: objectId.optional(),
+  course_id: objectId.optional().allow('', null),
 
-  batch_id: objectId.optional(),
+  batch_id: objectId.optional().allow('', null),
 
-  faculty_id: objectId.optional(),
+  faculty_id: objectId.optional().allow('', null),
 
   exam_type: Joi.string()
     .valid('oral', 'written', 'practical', 'online')
-    .optional(),
+    .optional()
+    .allow('', null),
 
   status: Joi.string()
-    .valid(
-      'draft',
-      'scheduled',
-      'ongoing',
-      'completed',
-      'cancelled',
-      'archived'
-    )
-    .optional(),
+    .valid('draft', 'scheduled', 'ongoing', 'completed', 'cancelled', 'archived')
+    .optional()
+    .allow('', null),
 
-  subject: Joi.string().trim().optional(),
+  subject: Joi.string().trim().allow('').optional(),
 
   search: Joi.string().trim().allow('').optional(),
 
-  start_date: Joi.date().iso().optional(),
+  start_date: Joi.date().iso().optional().allow('', null),
 
-  end_date: Joi.date().iso().optional(),
+  end_date: Joi.date().iso().optional().allow('', null),
 
   page: Joi.number().integer().min(1).default(1),
 
@@ -143,10 +114,8 @@ const listExamSchema = Joi.object({
     .valid('exam_date', 'createdAt', 'title')
     .default('exam_date'),
 
-  sort_order: Joi.string()
-    .valid('asc', 'desc')
-    .default('desc'),
-}).unknown(false);
+  sort_order: Joi.string().valid('asc', 'desc').default('desc'),
+}).unknown(true);
 
 const bulkMarksSchema = Joi.object({
   marks: Joi.array()
@@ -154,15 +123,8 @@ const bulkMarksSchema = Joi.object({
       Joi.object({
         student_id: objectId.required(),
         status: Joi.string().valid('present', 'absent').default('present'),
-        marks_obtained: Joi.number()
-          .min(0)
-          .required(),
-
-        remarks: Joi.string()
-          .trim()
-          .max(500)
-          .allow('')
-          .optional(),
+        marks_obtained: Joi.number().min(0).required(),
+        remarks: Joi.string().trim().max(500).allow('').optional(),
       }).unknown(false)
     )
     .min(1)
@@ -170,21 +132,13 @@ const bulkMarksSchema = Joi.object({
 }).unknown(false);
 
 const updateMarkSchema = Joi.object({
-  // ✅ Added status so frontend can mark a single student absent
   status: Joi.string().valid('present', 'absent').optional(),
-  
   marks_obtained: Joi.number().min(0).required(),
-
-  remarks: Joi.string()
-    .trim()
-    .max(500)
-    .allow('')
-    .optional(),
+  remarks: Joi.string().trim().max(500).allow('').optional(),
 }).unknown(false);
 
 const markParamsSchema = Joi.object({
   id: objectId.required(),
-
   studentId: objectId.required(),
 });
 

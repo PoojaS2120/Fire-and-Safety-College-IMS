@@ -1023,6 +1023,7 @@
 //     fees_generated: feeRows.length,
 //   };
 // };
+
 const mongoose = require('mongoose');
 const crypto = require('crypto');
 
@@ -1039,7 +1040,7 @@ const TcLc = require('../../tclc/models/TcLc');
 const Role = require('../../rbac/models/Role');
 const StudentFee = require('../../fees/models/StudentFee');
 const FeeComponent = require('../../courses/models/FeeComponent');
-const ConcessionMaster = require('../../fees/models/ConcessionMaster'); 
+const ConcessionMaster = require('../../fees/models/ConcessionMaster');
 const auditService = require('../../audit/services/auditService');
 
 function createError(statusCode, message) {
@@ -1159,7 +1160,63 @@ async function generateStudentId() {
 }
 
 // ============================================================
-// Helpers â€” fee generation for admission
+// Auto-resolve batch: validates provided batch or picks active fallback
+// ============================================================
+async function resolveBatchForCourse(courseId, batchId = null) {
+  if (batchId) {
+    if (!mongoose.isValidObjectId(batchId)) {
+      throw createError(400, 'Invalid batch selected.');
+    }
+    const batch = await Batch.findById(batchId);
+    if (!batch) throw createError(400, 'Selected batch not found.');
+    if (String(batch.course_id) !== String(courseId)) {
+      throw createError(
+        400,
+        'Selected batch does not belong to the selected course.'
+      );
+    }
+    return batch._id;
+  }
+
+  // Auto-assign first active batch for this course so student is never orphaned
+  const defaultBatch = await Batch.findOne({
+    course_id: courseId,
+    status: 'active',
+  }).sort({ start_date: 1 });
+
+  return defaultBatch ? defaultBatch._id : null;
+}
+
+// ============================================================
+// Auto-repair existing students with batch_id: null (code-only DB fix)
+// ============================================================
+exports.autoFixOrphanedStudents = async () => {
+  const orphans = await Student.find({ batch_id: null }).select(
+    '_id course_id'
+  );
+  let fixed = 0;
+
+  for (const s of orphans) {
+    if (!s.course_id) continue;
+    const batch = await Batch.findOne({
+      course_id: s.course_id,
+      status: 'active',
+    }).sort({ start_date: 1 });
+
+    if (batch) {
+      await Student.updateOne(
+        { _id: s._id },
+        { $set: { batch_id: batch._id } }
+      );
+      fixed++;
+    }
+  }
+
+  return { scanned: orphans.length, fixed };
+};
+
+// ============================================================
+// Helpers — fee generation for admission
 // ============================================================
 
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -1178,12 +1235,6 @@ const computeConcessionAmount = (baseAmount, concession, feeComponentId) => {
     : round2(Math.min(concession.value, baseAmount));
 };
 
-/**
- * Build StudentFee rows for a new admission.
- * - one_time    â†’ 1 row per fee component using one_time_amount
- * - installments â†’ N rows per fee component using the chosen plan
- * - concession is distributed proportionally across all rows
- */
 const buildAdmissionFeeRows = ({
   studentId,
   courseId,
@@ -1196,7 +1247,6 @@ const buildAdmissionFeeRows = ({
   const rows = [];
   const today = new Date();
 
-  // Total-fee plan: split every installment across ALL fee components.
   if (paymentPlan === 'installments' && coursePlan) {
     return totalPlanService.buildTotalPlanFeeRows({
       studentId,
@@ -1225,7 +1275,7 @@ const buildAdmissionFeeRows = ({
         course_id: courseId,
         fee_component_id: comp._id,
         fee_name: comp.name,
-        chosen_installment_plan_id: chosenPlanId, // ðŸš¨ ADDED: Track plan ID
+        chosen_installment_plan_id: chosenPlanId,
         original_amount: baseAmount,
         concession_id: concession ? concession._id : null,
         concession_amount: concessionAmount,
@@ -1241,7 +1291,6 @@ const buildAdmissionFeeRows = ({
       continue;
     }
 
-    // ===== installments =====
     const plan = (comp.installment_plans || []).find(
       (p) => String(p._id) === String(chosenPlanId)
     );
@@ -1262,13 +1311,11 @@ const buildAdmissionFeeRows = ({
     const netAmounts = baseAmounts.map((a) =>
       round2((a / baseSum) * netTotal)
     );
-    // Fix rounding remainder on the last row
     const netSum = netAmounts.reduce((s, a) => s + a, 0);
     netAmounts[netAmounts.length - 1] = round2(
       netAmounts[netAmounts.length - 1] + (netTotal - netSum)
     );
 
-   // --- FIND THIS BLOCK ---
     plan.installment_amounts.forEach((_, idx) => {
       const daysOffset = Number(
         plan.due_days_from_start?.[idx] ?? idx * 30
@@ -1276,7 +1323,6 @@ const buildAdmissionFeeRows = ({
       const dueDate = new Date(today);
       dueDate.setDate(dueDate.getDate() + daysOffset);
 
-      // 🚨 REPLACE THE ROW PUSH WITH THIS:
       const grossPerInst = baseAmounts[idx];
       const concessionPerInst = round2(grossPerInst - netAmounts[idx]);
 
@@ -1286,8 +1332,7 @@ const buildAdmissionFeeRows = ({
         fee_component_id: comp._id,
         fee_name: comp.name,
         chosen_installment_plan_id: chosenPlanId,
-        // ✅ FIX: Save original and concession per row
-        original_amount: grossPerInst, 
+        original_amount: grossPerInst,
         concession_id: concession ? concession._id : null,
         concession_amount: concessionPerInst,
         concession_reason: concession ? concession.name : null,
@@ -1338,11 +1383,21 @@ exports.createStudent = async (data, adminId, ip = null) => {
   try {
     const studentId = await generateStudentId();
 
+    // Auto-assign fallback batch if frontend didn't send batch_id
+    let fallbackBatchId = data.batch_id || null;
+    if (!fallbackBatchId && data.course_id) {
+      const defaultBatch = await Batch.findOne({
+        course_id: data.course_id,
+        status: 'active',
+      }).sort({ start_date: 1 });
+      if (defaultBatch) fallbackBatchId = defaultBatch._id;
+    }
+
     const student = new Student({
       ...data,
       student_id: studentId,
       email: data.email || null,
-      batch_id: data.batch_id || null,
+      batch_id: fallbackBatchId,
       user_id: newUser._id,
       created_by: adminId,
     });
@@ -1360,6 +1415,7 @@ exports.createStudent = async (data, adminId, ip = null) => {
         full_name: student.full_name,
         phone: student.phone,
         course_id: student.course_id,
+        batch_id: student.batch_id,
       },
       ip,
     });
@@ -1467,8 +1523,7 @@ exports.getStudentById = async (id) => {
   validateObjectId(id);
 
   const student = await Student.findById(id)
-    // ✅ ADD THIS LINE TO FORCE MONGOOSE TO RETURN THE HIDDEN AADHAAR FIELD
-    .select('+admission_form.aadhaar_number') 
+    .select('+admission_form.aadhaar_number')
     .populate('user_id', 'name email phone is_active')
     .populate('course_id', 'name duration status')
     .populate('batch_id', 'name start_date end_date status')
@@ -1715,6 +1770,7 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
 
   const {
     course_id,
+    batch_id,
     admission_type = 'new',
     payment_plan = 'one_time',
     chosen_installment_plan_id,
@@ -1732,6 +1788,9 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
   if (!course || course.status !== 'active') {
     throw createError(400, 'Selected course is not available.');
   }
+
+  // Validate provided batch or auto-pick active batch for course
+  const resolvedBatchId = await resolveBatchForCourse(course._id, batch_id);
 
   const feeComponents = await FeeComponent.find({
     course_id: course._id,
@@ -1798,7 +1857,6 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
     );
   }
 
-  // â”€â”€â”€ Validate concession â”€â”€â”€
   let concession = null;
   if (concession_id) {
     if (!mongoose.isValidObjectId(concession_id)) {
@@ -1811,8 +1869,8 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
 
     if (concession.concession_type === 'group') {
       const minStudents = Number(concession.min_students || 0);
-      const total = group_enquiry_ids.length + group_student_ids.length + 1; 
-      
+      const total = group_enquiry_ids.length + group_student_ids.length + 1;
+
       if (total < minStudents) {
         throw createError(
           400,
@@ -1836,7 +1894,6 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
     }
   }
 
-  // â”€â”€â”€ Validate payment plan â”€â”€â”€
   if (payment_plan === 'installments') {
     if (
       !chosen_installment_plan_id ||
@@ -1847,10 +1904,10 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
     const planExists =
       !!totalPlanService.findCoursePlan(course, chosen_installment_plan_id) ||
       feeComponents.some((fc) =>
-      (fc.installment_plans || []).some(
-        (p) => String(p._id) === String(chosen_installment_plan_id)
-      )
-    );
+        (fc.installment_plans || []).some(
+          (p) => String(p._id) === String(chosen_installment_plan_id)
+        )
+      );
     if (!planExists) {
       throw createError(
         400,
@@ -1891,7 +1948,6 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
 
     const studentId = await generateStudentId();
 
-    // Find plan name for display
     let planName = null;
     if (payment_plan === 'installments') {
       const coursePlanForName = totalPlanService.findCoursePlan(course, chosen_installment_plan_id);
@@ -1922,7 +1978,7 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
         null,
       qualification,
       course_id: course._id,
-      batch_id: null,
+      batch_id: resolvedBatchId,
       source_enquiry_id: null,
       admission_form: {
         ...form,
@@ -1934,7 +1990,6 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
       admitted_on: new Date(),
       created_by: staffUserId,
 
-      // Admission-time fields
       admission_type,
       payment_plan,
       chosen_installment_plan_id:
@@ -1945,11 +2000,10 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
       concession_applied_by: concession ? staffUserId : null,
       group_enquiry_ids:
         concession?.concession_type === 'group' ? group_enquiry_ids : [],
-        group_student_ids: 
+      group_student_ids:
         concession?.concession_type === 'group' ? group_student_ids : [],
     });
 
-    // â”€â”€â”€ Generate fee rows â”€â”€â”€
     feeRows = buildAdmissionFeeRows({
       studentId: student._id,
       courseId: course._id,
@@ -1966,22 +2020,20 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
 
     await StudentFee.insertMany(feeRows);
 
-    // â”€â”€â”€ Link existing students to this admission group â”€â”€â”€
     if (
       concession?.concession_type === 'group' &&
       group_student_ids.length > 0
     ) {
       await Student.updateMany(
         { _id: { $in: group_student_ids } },
-        { 
-          $set: { 
-            group_leader_id: student._id 
-          } 
+        {
+          $set: {
+            group_leader_id: student._id,
+          },
         }
       );
     }
-    
-    // â”€â”€â”€ Mark group enquiries converted â”€â”€â”€
+
     if (
       concession?.concession_type === 'group' &&
       group_enquiry_ids.length > 0
@@ -2018,6 +2070,7 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
         student_id: student.student_id,
         full_name: fullName,
         course_id: course._id,
+        batch_id: resolvedBatchId,
         payment_plan,
         concession_id: concession?._id || null,
         group_count:
@@ -2055,6 +2108,7 @@ exports.createDirectAdmission = async (data, staffUserId, ip = null) => {
       full_name: student.full_name,
       email: student.email,
       course_id: student.course_id,
+      batch_id: student.batch_id,
       lifecycle_stage: student.lifecycle_stage,
       source_enquiry_id: null,
       payment_plan: student.payment_plan,
