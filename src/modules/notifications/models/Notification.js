@@ -20,7 +20,7 @@ const notificationSchema = new mongoose.Schema(
     },
     type: {
       type: String,
-      enum: ['fee', 'exam', 'attendance', 'library', 'admission', 'notice', 'schedule', 'general'],
+      enum: ['fee', 'exam', 'attendance', 'library', 'admission', 'notice', 'schedule', 'holiday', 'result', 'general'],
       default: 'general',
     },
     action_url: {
@@ -35,8 +35,15 @@ const notificationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       default: null, // e.g., Payment ID, Notice ID
     },
+    // Stops the same message being sent twice (for example one fee reminder per day)
+    dedupe_key: { type: String, default: undefined },
   },
   { timestamps: true }
+);
+
+notificationSchema.index(
+  { user_id: 1, dedupe_key: 1 },
+  { unique: true, partialFilterExpression: { dedupe_key: { $type: 'string' } } }
 );
 
 module.exports = mongoose.model('Notification', notificationSchema);

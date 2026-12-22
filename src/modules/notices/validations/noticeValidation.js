@@ -9,6 +9,8 @@ exports.createNoticeSchema = Joi.object({
 
   description: Joi.string().trim().required(),
 
+  category: Joi.string().valid('general', 'holiday', 'exam', 'event'),
+
   targetType: Joi.string()
     .valid('all', 'course', 'batch')
     .default('all'),
@@ -31,6 +33,8 @@ exports.updateNoticeSchema = Joi.object({
 
   description: Joi.string().trim(),
 
+  category: Joi.string().valid('general', 'holiday', 'exam', 'event'),
+
   targetType: Joi.string().valid('all', 'course', 'batch'),
 
   targetCourse: objectId.allow(null),
@@ -47,6 +51,8 @@ exports.uploadPdfNoticeSchema = Joi.object({
   title: Joi.string().trim().max(200).allow(''),
 
   description: Joi.string().trim().allow(''),
+
+  category: Joi.string().valid('general', 'holiday', 'exam', 'event'),
 
   targetCourse: objectId.required(),
 

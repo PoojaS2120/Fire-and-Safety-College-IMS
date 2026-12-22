@@ -3,35 +3,35 @@
 
 // const feeController = require('../controllers/feeController');
 // const { verifyToken } = require('../../../middlewares/auth');
-// const { authorize } = require('../../../middlewares/authorize');
+// const { authorize, authorizeOrPermission } = require('../../../middlewares/authorize');
 
 // // ================= ADMIN & STAFF ROUTES =================
 
 // router.post(
 //   '/generate',
 //   verifyToken,
-//   authorize('super_admin', 'office_staff'),
+//   authorizeOrPermission('fees.fees.create', 'super_admin', 'office_staff'),
 //   feeController.generateLedger
 // );
 
 // router.get(
 //   '/pending',
 //   verifyToken,
-//   authorize('super_admin', 'office_staff'),
+//   authorizeOrPermission('fees.fees.view', 'super_admin', 'office_staff'),
 //   feeController.getPendingFees
 // );
 
 // router.get(
 //   '/:studentId/summary',
 //   verifyToken,
-//   authorize('super_admin', 'office_staff', 'student'),
+//   authorizeOrPermission('fees.fees.view', 'super_admin', 'office_staff', 'student'),
 //   feeController.getSummary
 // );
 
 // router.get(
 //   '/:studentId/eligibility',
 //   verifyToken,
-//   authorize('super_admin', 'office_staff', 'student'),
+//   authorizeOrPermission('fees.fees.view', 'super_admin', 'office_staff', 'student'),
 //   feeController.checkEligibility
 // );
 
@@ -55,7 +55,7 @@
 // router.post(
 //   '/payments',
 //   verifyToken,
-//   authorize('super_admin', 'office_staff'),
+//   authorizeOrPermission('fees.fees.create', 'super_admin', 'office_staff'),
 //   feeController.recordPayment
 // );
 
@@ -63,7 +63,7 @@
 // router.get(
 //   '/payments/student/:studentId',
 //   verifyToken,
-//   authorize('super_admin', 'office_staff'),
+//   authorizeOrPermission('fees.fees.view', 'super_admin', 'office_staff'),
 //   feeController.getStudentPayments
 // );
 
@@ -71,7 +71,7 @@
 // router.get(
 //   '/payments/:paymentId/receipt',
 //   verifyToken,
-//   authorize('super_admin', 'office_staff', 'student'),
+//   authorizeOrPermission('fees.fees.view', 'super_admin', 'office_staff', 'student'),
 //   feeController.getReceipt
 // );
 
@@ -79,7 +79,7 @@
 // router.get(
 //   '/payments/:paymentId/receipt/pdf',
 //   verifyToken,
-//   authorize('super_admin', 'office_staff', 'student'),
+//   authorizeOrPermission('fees.fees.view', 'super_admin', 'office_staff', 'student'),
 //   feeController.downloadReceipt
 // );
 
@@ -87,7 +87,7 @@
 // router.put(
 //   '/payments/:paymentId/cancel',
 //   verifyToken,
-//   authorize('super_admin'),
+//   authorizeOrPermission('fees.fees.cancel', 'super_admin'),
 //   feeController.cancelPayment
 // );
 
@@ -108,6 +108,10 @@
 // );
 
 // module.exports = router;
+
+
+
+
 
 const express = require('express');
 const router = express.Router();
@@ -130,6 +134,20 @@ router.get(
   verifyToken,
   authorizeOrPermission('fees.fees.view', 'super_admin', 'office_staff'),
   feeController.getPendingFees
+);
+
+router.post(
+  '/reminders/send',
+  verifyToken,
+  authorizeOrPermission('fees.fees.update', 'super_admin', 'office_staff'),
+  feeController.sendFeeReminders
+);
+
+router.get(
+  '/reminders',
+  verifyToken,
+  authorizeOrPermission('fees.fees.view', 'super_admin', 'office_staff'),
+  feeController.getFeeReminders
 );
 
 router.get(

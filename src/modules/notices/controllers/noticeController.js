@@ -329,16 +329,7 @@ exports.createNotice = async (req, res, next) => {
       req.user.id
     );
 
-    // 👈 TRIGGER NOTIFICATION (Broadcast to all students)
-    await notificationService.broadcast({
-      title: `📢 New Notice: ${data.title}`,
-      message: data.content 
-        ? data.content.substring(0, 60) + (data.content.length > 60 ? '...' : '') 
-        : 'Please check the notice board for details.',
-      type: 'notice',
-      action_url: `/notices/${data._id}`,
-      target_role: 'student',
-    });
+    // Students are notified when the notice is published, not while it is a draft.
 
     res.status(201).json({
       success: true,
@@ -389,10 +380,29 @@ exports.updateNoticeStatus = async (req, res, next) => {
       };
     }
 
+    const before = await noticeService.getNotice(req.params.id);
+
     const data = await noticeService.updateNoticeStatus(
       req.params.id,
       req.body.status
     );
+
+    // Notify the chosen audience once, when the notice goes live.
+    if (req.body.status === 'published' && before.status !== 'published') {
+      const isHoliday = data.category === 'holiday';
+      const text = (data.description || '').trim();
+      await notificationService.sendToAudience(data, {
+        title: isHoliday ? `Holiday: ${data.title}` : `New notice: ${data.title}`,
+        message: data.attachment
+          ? 'A PDF notice has been published. Tap to view and download.'
+          : text.length > 80
+            ? `${text.substring(0, 80)}...`
+            : text || 'Please check the notice board for details.',
+        type: isHoliday ? 'holiday' : 'notice',
+        action_url: `/notices/${data._id}`,
+        reference_id: data._id,
+      });
+    }
 
     res.status(200).json({
       success: true,
@@ -467,14 +477,7 @@ exports.uploadPdfNotice = async (req, res, next) => {
       req.user.id
     );
 
-    // 👈 TRIGGER NOTIFICATION (Broadcast to all students)
-    await notificationService.broadcast({
-      title: `📢 New PDF Notice: ${data.title}`,
-      message: 'A new PDF notice has been uploaded. Tap to view and download.',
-      type: 'notice',
-      action_url: `/notices/${data._id}`,
-      target_role: 'student',
-    });
+    // Students are notified when the notice is published, not while it is a draft.
 
     res.status(201).json({
       success: true,

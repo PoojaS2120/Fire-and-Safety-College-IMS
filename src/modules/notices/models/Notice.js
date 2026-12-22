@@ -15,6 +15,13 @@ const noticeSchema = new mongoose.Schema(
       trim: true
     },
 
+    // holiday notices are sent to the app as holiday alerts
+    category: {
+      type: String,
+      enum: ['general', 'holiday', 'exam', 'event'],
+      default: 'general'
+    },
+
     targetType: {
       type: String,
       enum: ['all', 'course', 'batch'],
