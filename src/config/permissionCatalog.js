@@ -166,12 +166,20 @@ const modules = [
   M('TC/LC', 'TC/LC', 'Students', ['CREATE', 'VIEW', 'APPROVE', 'REJECT']),
   M('ICARDS', 'ICards', 'Students', CRUD),   // NEW (code: icards.icards.*)
 
-  // ---------- Finance ----------
+ // ---------- Finance ----------
   M('FEES', 'Fees', 'Finance', ['CREATE', 'VIEW', 'UPDATE', 'CANCEL'], [tab('PENDING FEES'), tab('RECENT PAYMENTS')]),
   M('FEE CATEGORY', 'Fee Category', 'Finance', CRUD),
-
   M('FEES', 'Concessions', 'Finance', CRUD),   // NEW (code: fees.concessions.*)
-  M('ACCOUNTS', 'Create Account', 'Finance', ['CREATE', 'VIEW', 'UPDATE', 'VERIFY']),
+  M('ACCOUNTS', 'Create Account', 'Finance', ['VIEW', 'CREATE', 'UPDATE', 'VERIFY'], [   // NEW: accountRoutes.js checks accounts.create_account.view/create/update/verify
+    tab('Salary Master'),
+    tab('Salary Entries'),
+    tab('Expenses'),
+    tab('Expense Master'),
+    tab('Expense Summary'),
+    tab('Account Ledger'),
+    tab('Cash Advances'),
+    tab('Cash Vouchers'),
+  ]),   // tabs = which Accounts menu items a person sees (same idea as Study Material tabs)
 
   // ---------- Library ----------
   M('LIBRARY', 'Books', 'Library', CRUD),
