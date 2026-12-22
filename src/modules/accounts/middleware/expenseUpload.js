@@ -11,6 +11,7 @@ const TYPES = {
   '.jpg': { mime: 'image/jpeg', magic: [0xff, 0xd8, 0xff] },
   '.jpeg': { mime: 'image/jpeg', magic: [0xff, 0xd8, 0xff] },
   '.png': { mime: 'image/png', magic: [0x89, 0x50, 0x4e, 0x47] },
+  
 };
 
 const bad = (message) => Object.assign(new Error(message), { statusCode: 400 });
@@ -18,13 +19,13 @@ const bad = (message) => Object.assign(new Error(message), { statusCode: 400 });
 const parser = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024, files: 5 },
-}).array('files', 5);
-
+// }).array('files', 5);
+}).any();
 // Checks every file before writing any of them.
 const expenseUpload = (req, res, next) => {
   parser(req, res, async (err) => {
     if (err) return next(bad(`Upload failed: ${err.message} (max 5 files, 5 MB each)`));
-    if (!req.files?.length) return next(bad('Attach at least one file in the "files" field'));
+    if (!req.files?.length) return next(bad('Attach at least one file'));
 
     for (const file of req.files) {
       const type = TYPES[path.extname(file.originalname).toLowerCase()];
