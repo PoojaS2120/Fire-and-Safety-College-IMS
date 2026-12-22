@@ -1,4 +1,5 @@
 
+
 // const Joi = require('joi');
 
 // const objectId = Joi.string().hex().length(24);
@@ -10,7 +11,6 @@
 // ];
 // const STAGE_STATUSES = ['pending', 'in_progress', 'completed', 'blocked'];
 
-// // ===== REPLACED 'deactive' WITH 'blocked' =====
 // const STUDENT_STATUSES = ['active', 'completed', 'left', 'tc_issued', 'blocked'];
 
 // // CREATE — student_id is auto-generated
@@ -43,7 +43,6 @@
 //   batch_id: objectId.allow('', null).optional(),
 // }).min(1).unknown(false);
 
-// // ===== USES UPDATED STUDENT_STATUSES (with 'blocked') =====
 // exports.updateStudentStatusSchema = Joi.object({
 //   status: Joi.string().valid(...STUDENT_STATUSES).required(),
 // }).unknown(false);
@@ -106,6 +105,11 @@
 //   // Admission-time fee/concession choices
 //   admission_type: Joi.string().valid('new', 'old').default('new'),
 
+//   // Concession applicability: defaults to no concession
+//   concession_applicable: Joi.string()
+//     .valid('yes', 'no')
+//     .default('no'),
+
 //   payment_plan: Joi.string()
 //     .valid('one_time', 'installments')
 //     .default('one_time'),
@@ -147,7 +151,7 @@
 
 //     academic_qualification: Joi.array().items(
 //       Joi.object({
-//          level: Joi.string().allow('', null).optional(),
+//         level: Joi.string().allow('', null).optional(),
 //         examination_passed: Joi.string().allow('', null).optional(),
 //         school_college: Joi.string().allow('', null).optional(),
 //         year_of_passing: Joi.number().integer().allow(null).optional(),
@@ -188,12 +192,6 @@
 // // ============================================================
 // // UPDATE EXISTING STUDENT ADMISSION FORM
 // // PUT /students/:id/admission-form
-// //
-// // Expected body:
-// // {
-// //   student: { full_name, dob, phone, ... },
-// //   admission_form: { fathers_name, academic_qualification, ... }
-// // }
 // // ============================================================
 // exports.updateAdmissionFormSchema = Joi.object({
 //   student: Joi.object({
@@ -211,11 +209,9 @@
 //     .optional(),
 
 //   admission_form: Joi.object({
-//     // ... include all your other admission_form fields here (fathers_name, etc.)
-//     // For brevity, you can just use .unknown(true) if you don't want to list them all
-//     images: Joi.object().unknown(true).optional(), // 🚨 ALLOW IMAGES
+//     images: Joi.object().unknown(true).optional(),
 //   })
-//     .unknown(true) // 🚨 ALLOW OTHER FIELDS TO PREVENT FUTURE 400 ERRORS
+//     .unknown(true)
 //     .optional(),
 // })
 //   .or('student', 'admission_form')
@@ -339,6 +335,9 @@ const directAdmissionSchema = Joi.object({
   chosen_installment_plan_id: objectId.allow(null).optional(),
 
   concession_id: objectId.allow(null).optional(),
+  // sent by the admission form; the service reads the real type from ConcessionMaster
+  concession_type: Joi.string().valid('old_student', 'group', 'group_student', '').allow(null).optional(),
+  concession_min_students: Joi.number().min(0).optional(),
 
   group_enquiry_ids: Joi.array().items(objectId).optional(),
   group_student_ids: Joi.array().items(objectId).optional(),

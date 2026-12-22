@@ -30,6 +30,12 @@ router.get(
 
 // Pending Fees
 router.get(
+  '/pending-fees/list',
+  adminOnly,
+  reportController.getPendingFeesList
+);
+
+router.get(
   '/pending-fees',
   adminOnly,
   reportController.downloadPendingFees

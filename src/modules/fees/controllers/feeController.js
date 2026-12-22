@@ -1,3 +1,4 @@
+
 // const mongoose = require('mongoose');
 // const Student = require('../../students/models/Student');
 // const feeService = require('../services/feeService');
@@ -21,7 +22,7 @@
 //     const result = await feeService.generateFeeLedger(
 //       studentId,
 //       courseId,
-//       req.user.id,  
+//       req.user.id,
 //       req.ip,
 //       customPlan       // ✅ Now it works
 //     );
@@ -238,13 +239,22 @@
 //       }
 //     }
 
-//     // Reuse existing receipt JSON service.
-//     const receipt = await feeService.getReceiptData(paymentId);
+//      const receipt = await feeService.getReceiptData(paymentId);
+
+//     // Student app: only amount, date and balance
+//     const data = req.user.role === 'student'
+//       ? {
+//           payment_id: receipt.payment_id,
+//           amount: receipt.amount,
+//           payment_date: receipt.payment_date,
+//           balance_after: receipt.balance_after,
+//         }
+//       : receipt;
 
 //     return res.status(200).json({
 //       success: true,
 //       message: 'Payment receipt fetched successfully',
-//       data: receipt,
+//       data,
 //     });
 //   } catch (err) {
 //     next(err);
@@ -408,24 +418,55 @@
 //     next(err);
 //   }
 // };
+
 // // ==========================================================
 // // 11. EDIT FEE LEDGER (Staff only)
 // // ==========================================================
 // exports.updateFee = async (req, res, next) => {
 //   try {
 //     const { feeId } = req.params;
-//     const { amount_due, due_date, required_for_exam } = req.body;
 
-//     if (amount_due === undefined && due_date === undefined && required_for_exam === undefined) {
+//     // ✅ ADDED: accept the new editable fields
+//     const {
+//       amount_due,
+//       due_date,
+//       required_for_exam,
+//       fee_name,
+//       original_amount,
+//       concession_amount,
+//       concession_reason,
+//       concession_id,
+//     } = req.body;
+
+//     if (
+//       amount_due === undefined &&
+//       due_date === undefined &&
+//       required_for_exam === undefined &&
+//       fee_name === undefined &&
+//       original_amount === undefined &&
+//       concession_amount === undefined &&
+//       concession_reason === undefined &&
+//       concession_id === undefined
+//     ) {
 //       return res.status(400).json({
 //         success: false,
-//         message: 'At least one field to update is required (amount_due, due_date, or required_for_exam)',
+//         message:
+//           'At least one field to update is required (amount_due, due_date, required_for_exam, fee_name, original_amount, concession_amount, concession_reason, or concession_id)',
 //       });
 //     }
 
 //     const updatedFee = await feeService.updateFeeLedger(
 //       feeId,
-//       { amount_due, due_date, required_for_exam },
+//       {
+//         amount_due,
+//         due_date,
+//         required_for_exam,
+//         fee_name,
+//         original_amount,
+//         concession_amount,
+//         concession_reason,
+//         concession_id,
+//       },
 //       req.user.id,
 //       req.ip
 //     );
@@ -469,8 +510,39 @@
 //     next(err);
 //   }
 // };
+// // ==========================================================
+// // EDIT STUDENT TOTAL FEE (Super Admin only)
+// // PUT /fees/student/:studentId/total-fee
+// // ==========================================================
+// exports.updateStudentTotalFee = async (req, res, next) => {
+//   try {
+//     const { studentId } = req.params;
+//     const { total_fee, reason } = req.body;
 
+//     if (total_fee === undefined || total_fee === null || total_fee === '') {
+//       return res.status(400).json({ success: false, message: 'total_fee is required' });
+//     }
+//     if (typeof reason !== 'string' || !reason.trim()) {
+//       return res.status(400).json({ success: false, message: 'Reason for change is required' });
+//     }
 
+//     const data = await feeService.updateStudentTotalFee(
+//       studentId,
+//       total_fee,
+//       reason.trim(),
+//       req.user.id,
+//       req.ip
+//     );
+
+//     return res.status(200).json({
+//       success: true,
+//       message: 'Total fee updated successfully',
+//       data,
+//     });
+//   } catch (err) {
+//     next(err);
+//   }
+// };
 
 const mongoose = require('mongoose');
 const Student = require('../../students/models/Student');
@@ -715,10 +787,20 @@ exports.getReceipt = async (req, res, next) => {
     // Reuse existing receipt JSON service.
     const receipt = await feeService.getReceiptData(paymentId);
 
+    // Student app: only amount, date and balance
+    const data = req.user.role === 'student'
+      ? {
+          payment_id: receipt.payment_id,
+          amount: receipt.amount,
+          payment_date: receipt.payment_date,
+          balance_after: receipt.balance_after,
+        }
+      : receipt;
+
     return res.status(200).json({
       success: true,
       message: 'Payment receipt fetched successfully',
-      data: receipt,
+      data,
     });
   } catch (err) {
     next(err);

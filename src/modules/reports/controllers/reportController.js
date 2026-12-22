@@ -40,6 +40,16 @@ exports.downloadFeeCollection = async (req, res, next) => {
 
 // ================= B-28: PENDING FEES =================
 
+exports.getPendingFeesList = async (req, res, next) => {
+  try {
+    const result = await require('../services/pendingFeesService').getPendingFeesList(req.query);
+
+    res.status(200).json({ success: true, ...result });
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.downloadPendingFees = async (req, res, next) => {
   try {
     const workbook = await reportService.getPendingFeesReport(

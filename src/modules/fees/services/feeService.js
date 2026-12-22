@@ -1,58 +1,36 @@
 
+
 // const mongoose = require('mongoose');
+// const { isTuition, limitToTuition } = require('../models/ConcessionMaster');
 // const Student = require('../../students/models/Student');
 // const PaymentAllocation = require('../models/PaymentAllocation');
 // const auditService = require('../../audit/services/auditService');
 // const StudentFee = require('../models/StudentFee');
 // const FeeComponent = require('../../courses/models/FeeComponent');
+// const Course = require('../../courses/models/Course');
+// const totalPlanService = require('../../courses/services/totalPlanService');
 // const Payment = require('../models/Payment');
 // const Sequence = require('../../courses/models/Sequence');
 // const ConcessionMaster = require('../models/ConcessionMaster'); // ✅ ADDED
 // const PDFDocument = require('pdfkit');
 
-// // ================= INSTALLMENT PLAN HELPERS =================
-// // Plans live inside each fee component, so the plan picked at admission
-// // exists in only ONE component. Find it, then work out what the others use.
-// function findChosenPlan(components, planId) {
-//   for (const c of components) {
-//     const p = (c.installment_plans || []).find((i) => String(i._id) === String(planId));
-//     if (p) return p;
-//   }
-//   return null;
-// }
-
-// // Returns a plan for this component, or null if it has no plans (charge once).
-// function resolvePlanForComponent(component, chosenPlan) {
-//   const plans = component.installment_plans || [];
-
-//   const exact = plans.find((i) => String(i._id) === String(chosenPlan._id));
-//   if (exact) return exact;
-//   if (plans.length === 0) return null;
-
-//   const name = String(chosenPlan.plan_name || '').trim().toLowerCase();
-//   const byName = plans.find((i) => String(i.plan_name || '').trim().toLowerCase() === name);
-//   if (byName) return byName;
-
-//   const byCount = plans.find(
-//     (i) => Number(i.number_of_installments) === Number(chosenPlan.number_of_installments)
-//   );
-//   if (byCount) return byCount;
-
-//   const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-//   const count = Number(chosenPlan.number_of_installments);
-//   const total = r2(component.one_time_amount);
-//   const each = r2(total / count);
-//   const amounts = new Array(count).fill(each);
-//   amounts[count - 1] = r2(total - each * (count - 1));
-
-//   return {
-//     plan_name: chosenPlan.plan_name,
-//     number_of_installments: count,
-//     total_amount: total,
-//     installment_amounts: amounts,
-//     due_days_from_start: chosenPlan.due_days_from_start || [],
+// const numberToWords = (num) => {
+//   const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
+//     'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+//   const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+//   const words = (n) => {
+//     if (n < 20) return ones[n];
+//     if (n < 100) return `${tens[Math.floor(n / 10)]} ${ones[n % 10]}`.trim();
+//     if (n < 1000) return `${ones[Math.floor(n / 100)]} Hundred ${words(n % 100)}`.trim();
+//     if (n < 100000) return `${words(Math.floor(n / 1000))} Thousand ${words(n % 1000)}`.trim();
+//     if (n < 10000000) return `${words(Math.floor(n / 100000))} Lakh ${words(n % 100000)}`.trim();
+//     return `${words(Math.floor(n / 10000000))} Crore ${words(n % 10000000)}`.trim();
 //   };
-// }
+//   const total = Math.round(Number(num || 0) * 100);
+//   const rupees = Math.floor(total / 100);
+//   const paise = total % 100;
+//   return `Rupees ${words(rupees) || 'Zero'}${paise ? ` and ${words(paise)} Paise` : ''} Only`;
+// };
 
 // // ================= 1. FEE LEDGER =================
 // exports.generateFeeLedger = async (studentId, courseId, adminId = null, ip = null, customPlan = null) => {
@@ -89,6 +67,7 @@
 //   let concession = null;
 //   if (student.concession_id) {
 //     concession = await ConcessionMaster.findById(student.concession_id).lean();
+//     concession = limitToTuition(concession, components);
 //   }
 
 //   // ── 4. Find which (component, installment) pairs already exist ──
@@ -160,15 +139,36 @@
 //       });
 //     }
 //   } else {
-//     // ── FALLBACK: Use system config plan (existing logic) ──
-//     const chosenPlan =
-//       student.payment_plan === 'installments'
-//         ? findChosenPlan(components, student.chosen_installment_plan_id)
-//         : null;
+//     // ── Course-level (total fee) plan chosen at admission ──
+//     let coursePlan = null;
+//     if (student.payment_plan === 'installments' && student.chosen_installment_plan_id) {
+//       const course = await Course.findById(courseId).select('installment_plans').lean();
+//       coursePlan = totalPlanService.findCoursePlan(course, student.chosen_installment_plan_id);
+//     }
 
-//     for (const comp of components) {
-//       const planMode =
-//         student.payment_plan === 'installments' && chosenPlan ? 'installments' : 'one_time';
+//     if (coursePlan) {
+//       const populated = await FeeComponent.find({ course_id: courseId, status: 'active' })
+//         .populate('fee_category_id', 'default_payment_rule');
+//       const rows = totalPlanService.buildTotalPlanFeeRows({
+//         studentId,
+//         courseId,
+//         components: populated,
+//         plan: coursePlan,
+//         concession,
+//         computeConcession: (base, con, compId) => computeConcessionAmount(base, con, compId),
+//         rowStyle: 'per_row',
+//         startDate: today,
+//       });
+//       rows.forEach((row) => {
+//         if (!existingKeys.has(`${row.fee_component_id}_${row.installment_number}`)) {
+//           newEntries.push(row);
+//         }
+//       });
+//     }
+
+//     // ── FALLBACK: Use system config plan (existing logic) ──
+//     for (const comp of coursePlan ? [] : components) {
+//       const planMode = student.payment_plan === 'installments' ? 'installments' : 'one_time';
 
 //       if (planMode === 'one_time') {
 //         const key = `${comp._id}_1`;
@@ -198,35 +198,11 @@
 //       }
 
 //       // System installments
-//       const plan = resolvePlanForComponent(comp, chosenPlan);
-
-//       // Component has no installment plans: charge it once
-//       if (!plan) {
-//         const key = `${comp._id}_1`;
-//         if (existingKeys.has(key)) continue;
-
-//         const baseAmount = Number(comp.one_time_amount);
-//         const concessionAmount = computeConcessionAmount(baseAmount, concession, comp._id);
-
-//         newEntries.push({
-//           student_id: studentId,
-//           course_id: courseId,
-//           fee_component_id: comp._id,
-//           fee_name: comp.name,
-//           original_amount: baseAmount,
-//           concession_id: concession ? concession._id : null,
-//           concession_amount: concessionAmount,
-//           concession_reason: concession ? concession.name : null,
-//           amount_due: round2(baseAmount - concessionAmount),
-//           amount_paid: 0,
-//           installment_number: 1,
-//           total_installments: 1,
-//           due_date: today,
-//           required_for_exam: comp.required_for_exam,
-//           status: 'pending',
-//         });
-//         continue;
-//       }
+//       const chosenPlanId = student.chosen_installment_plan_id;
+//       const plan = (comp.installment_plans || []).find(
+//         (p) => String(p._id) === String(chosenPlanId)
+//       );
+//       if (!plan) continue;
 
 //       const baseTotal = Number(plan.total_amount);
 //       const concessionAmount = computeConcessionAmount(baseTotal, concession, comp._id);
@@ -376,6 +352,262 @@
 
 // // ================= 3. PAYMENTS & RECEIPTS =================
 
+// // exports.recordPayment = async (
+// //   studentId,
+// //   amount,
+// //   mode,
+// //   reference_no,
+// //   staffId,
+// //   paymentDate = new Date(),
+// //   ip = null,
+// //   feeComponentId = null
+// // ) => {
+// //   const paymentAmount = Math.round(Number(amount) * 100) / 100;
+
+// //   if (!mongoose.Types.ObjectId.isValid(studentId)) {
+// //     throw { statusCode: 400, message: 'Invalid student ID' };
+// //   }
+
+// //   if (!mongoose.Types.ObjectId.isValid(staffId)) {
+// //     throw { statusCode: 400, message: 'Invalid staff ID' };
+// //   }
+
+// //   if (
+// //     feeComponentId &&
+// //     !mongoose.Types.ObjectId.isValid(feeComponentId)
+// //   ) {
+// //     throw {
+// //       statusCode: 400,
+// //       message: 'Invalid fee component ID'
+// //     };
+// //   }
+
+// //   if (!Number.isFinite(paymentAmount) || paymentAmount <= 0) {
+// //     throw {
+// //       statusCode: 400,
+// //       message: 'Payment amount must be greater than zero'
+// //     };
+// //   }
+
+// //   if (!['cash', 'upi', 'bank', 'cheque'].includes(mode)) {
+// //     throw {
+// //       statusCode: 400,
+// //       message: 'Invalid payment mode'
+// //     };
+// //   }
+
+// //   const parsedPaymentDate = new Date(paymentDate);
+
+// //   if (Number.isNaN(parsedPaymentDate.getTime())) {
+// //     throw {
+// //       statusCode: 400,
+// //       message: 'Invalid payment date'
+// //     };
+// //   }
+
+// //   const session = await mongoose.startSession();
+// //   let result;
+
+// //   try {
+// //     await session.withTransaction(async () => {
+
+// //       // 1. Verify and resolve student.
+// //       let student = await Student.findById(studentId).session(session);
+
+// //       if (!student) {
+// //         student = await Student.findOne({
+// //           user_id: studentId
+// //         }).session(session);
+// //       }
+
+// //       if (!student) {
+// //         const feeRecord = await StudentFee.findById(studentId)
+// //           .session(session);
+
+// //         if (feeRecord) {
+// //           student = await Student.findById(feeRecord.student_id)
+// //             .session(session);
+// //         }
+// //       }
+
+// //       if (!student) {
+// //         throw {
+// //           statusCode: 404,
+// //           message: 'Student not found for the provided ID'
+// //         };
+// //       }
+
+// //       const actualStudentId = student._id;
+
+// //       // 2. Fetch outstanding fee records.
+// //       const feeFilter = {
+// //         student_id: actualStudentId,
+// //         status: { $in: ['pending', 'partial'] }
+// //       };
+
+// //       if (feeComponentId) {
+// //         feeFilter.fee_component_id = feeComponentId;
+// //       }
+
+// //        const pendingFees = await StudentFee.find(feeFilter)
+// //           .sort({ due_date: 1, installment_number: 1, createdAt: 1, _id: 1 })
+// //           .session(session);
+
+// //       if (pendingFees.length === 0) {
+// //         throw {
+// //           statusCode: 400,
+// //           message: feeComponentId
+// //             ? 'No outstanding balance found for the selected fee component'
+// //             : 'No outstanding fee ledger found for this student'
+// //         };
+// //       }
+
+// //       // 3. Calculate outstanding balance.
+// //       const totalOutstanding = pendingFees.reduce((total, fee) => {
+// //         return total + Math.round(
+// //           (Number(fee.amount_due) - Number(fee.amount_paid)) * 100
+// //         );
+// //       }, 0) / 100;
+
+// //       if (paymentAmount > totalOutstanding) {
+// //         throw {
+// //           statusCode: 400,
+// //           message: `Payment exceeds outstanding balance of Rs. ${totalOutstanding}`
+// //         };
+// //       }
+
+// //       // 4. Generate receipt number.
+// //       const year = parsedPaymentDate.getFullYear();
+
+// //       const seq = await Sequence.getNextSequence(
+// //         `receipt_no_${year}`,
+// //         session
+// //       );
+
+// //       const receiptNo =
+// //         `RCPT-${year}-${String(seq).padStart(5, '0')}`;
+
+// //       // 5. Create payment record.
+// //       const [payment] = await Payment.create(
+// //         [{
+// //           student_id: actualStudentId,
+// //           amount: paymentAmount,
+// //           payment_date: parsedPaymentDate,
+// //           mode,
+// //           reference_no: reference_no || null,
+// //           receipt_no: receiptNo,
+// //           created_by: staffId
+// //         }],
+// //         { session }
+// //       );
+
+// //       // 6. Allocate payment.
+// //       let remainingAmount = Math.round(paymentAmount * 100);
+// //       const allocations = [];
+
+// //       for (const fee of pendingFees) {
+// //         if (remainingAmount <= 0) break;
+
+// //         const outstanding = Math.round(
+// //           (Number(fee.amount_due) - Number(fee.amount_paid)) * 100
+// //         );
+
+// //         if (outstanding <= 0) continue;
+
+// //         const amountToApply = Math.min(
+// //           outstanding,
+// //           remainingAmount
+// //         );
+
+// //         fee.amount_paid = Math.round(
+// //           (Number(fee.amount_paid) * 100 + amountToApply)
+// //         ) / 100;
+
+// //         if (fee.amount_paid >= fee.amount_due) {
+// //           fee.status = 'paid';
+// //         } else {
+// //           fee.status = 'partial';
+// //         }
+
+// //         await fee.save({ session });
+
+// //         allocations.push({
+// //           payment_id: payment._id,
+// //           student_fee_id: fee._id,
+// //           amount: amountToApply / 100
+// //         });
+
+// //         remainingAmount -= amountToApply;
+// //       }
+
+// //       // 7. Ensure complete allocation.
+// //       if (remainingAmount !== 0) {
+// //         throw {
+// //           statusCode: 400,
+// //           message: 'Payment could not be fully allocated'
+// //         };
+// //       }
+
+// //       // 8. Save allocation records.
+// //       await PaymentAllocation.insertMany(
+// //         allocations,
+// //         { session }
+// //       );
+
+// //       // 9. Calculate overall student balance.
+// //       const updatedFees = await StudentFee.find({
+// //         student_id: actualStudentId
+// //       }).session(session);
+
+// //       const balanceAfterPaise = updatedFees.reduce(
+// //         (total, fee) => {
+// //           const outstanding = Math.round(
+// //             (Number(fee.amount_due) - Number(fee.amount_paid)) * 100
+// //           );
+
+// //           return total + Math.max(0, outstanding);
+// //         },
+// //         0
+// //       );
+
+// //       const balanceAfter = balanceAfterPaise / 100;
+
+// //       // 10. Update payment balance.
+// //       payment.balance_after = balanceAfter;
+// //       await payment.save({ session });
+
+// //       // 11. Record audit log.
+// //       await auditService.logAction({
+// //         userId: staffId,
+// //         action: 'RECORD_PAYMENT',
+// //         entity: 'Payment',
+// //         entityId: payment._id,
+// //         oldValues: null,
+// //         newValues: {
+// //           student_id: actualStudentId,
+// //           amount: paymentAmount,
+// //           mode,
+// //           receipt_no: receiptNo,
+// //           balance_after: balanceAfter,
+// //           fee_component_id: feeComponentId || null,
+// //           allocations
+// //         },
+// //         ip,
+// //         session
+// //       });
+
+// //       result = {
+// //         payment,
+// //         allocations
+// //       };
+// //     });
+
+// //     return result;
+
+// //   } finally {
+// //     await session.endSession();
+// //   }
+// // };
 // exports.recordPayment = async (
 //   studentId,
 //   amount,
@@ -396,211 +628,169 @@
 //     throw { statusCode: 400, message: 'Invalid staff ID' };
 //   }
 
-//   if (
-//     feeComponentId &&
-//     !mongoose.Types.ObjectId.isValid(feeComponentId)
-//   ) {
-//     throw {
-//       statusCode: 400,
-//       message: 'Invalid fee component ID'
-//     };
+//   if (feeComponentId && !mongoose.Types.ObjectId.isValid(feeComponentId)) {
+//     throw { statusCode: 400, message: 'Invalid fee component ID' };
 //   }
 
 //   if (!Number.isFinite(paymentAmount) || paymentAmount <= 0) {
-//     throw {
-//       statusCode: 400,
-//       message: 'Payment amount must be greater than zero'
-//     };
+//     throw { statusCode: 400, message: 'Payment amount must be greater than zero' };
 //   }
 
 //   if (!['cash', 'upi', 'bank', 'cheque'].includes(mode)) {
-//     throw {
-//       statusCode: 400,
-//       message: 'Invalid payment mode'
-//     };
+//     throw { statusCode: 400, message: 'Invalid payment mode' };
 //   }
 
 //   const parsedPaymentDate = new Date(paymentDate);
 
 //   if (Number.isNaN(parsedPaymentDate.getTime())) {
-//     throw {
-//       statusCode: 400,
-//       message: 'Invalid payment date'
-//     };
+//     throw { statusCode: 400, message: 'Invalid payment date' };
 //   }
 
-//   const session = await mongoose.startSession();
-//   let result;
+//   // ---- No-transaction version (works on standalone MongoDB) ----
+//   const touchedFees = []; // old values, used to undo if something fails
+//   let payment = null;
 
 //   try {
-//     await session.withTransaction(async () => {
+//     // 1. Verify and resolve student.
+//     let student = await Student.findById(studentId);
 
-//       // 1. Verify and resolve student.
-//       let student = await Student.findById(studentId).session(session);
+//     if (!student) {
+//       student = await Student.findOne({ user_id: studentId });
+//     }
 
-//       if (!student) {
-//         student = await Student.findOne({
-//           user_id: studentId
-//         }).session(session);
+//     if (!student) {
+//       const feeRecord = await StudentFee.findById(studentId);
+//       if (feeRecord) {
+//         student = await Student.findById(feeRecord.student_id);
 //       }
+//     }
 
-//       if (!student) {
-//         const feeRecord = await StudentFee.findById(studentId)
-//           .session(session);
+//     if (!student) {
+//       throw { statusCode: 404, message: 'Student not found for the provided ID' };
+//     }
 
-//         if (feeRecord) {
-//           student = await Student.findById(feeRecord.student_id)
-//             .session(session);
-//         }
-//       }
+//     const actualStudentId = student._id;
 
-//       if (!student) {
-//         throw {
-//           statusCode: 404,
-//           message: 'Student not found for the provided ID'
-//         };
-//       }
+//     // 2. Fetch outstanding fee records.
+//     const feeFilter = {
+//       student_id: actualStudentId,
+//       status: { $in: ['pending', 'partial'] }
+//     };
 
-//       const actualStudentId = student._id;
+//     if (feeComponentId) {
+//       feeFilter.fee_component_id = feeComponentId;
+//     }
 
-//       // 2. Fetch outstanding fee records.
-//       const feeFilter = {
-//         student_id: actualStudentId,
-//         status: { $in: ['pending', 'partial'] }
+//     const pendingFees = await StudentFee.find(feeFilter).sort({
+//       due_date: 1,
+//       installment_number: 1,
+//       createdAt: 1,
+//       _id: 1
+//     });
+
+//     if (pendingFees.length === 0) {
+//       throw {
+//         statusCode: 400,
+//         message: feeComponentId
+//           ? 'No outstanding balance found for the selected fee component'
+//           : 'No outstanding fee ledger found for this student'
 //       };
+//     }
 
-//       if (feeComponentId) {
-//         feeFilter.fee_component_id = feeComponentId;
-//       }
+//     // 3. Calculate outstanding balance.
+//     const totalOutstanding =
+//       pendingFees.reduce(
+//         (total, fee) =>
+//           total + Math.round((Number(fee.amount_due) - Number(fee.amount_paid)) * 100),
+//         0
+//       ) / 100;
 
-//        const pendingFees = await StudentFee.find(feeFilter)
-//           .sort({ due_date: 1, installment_number: 1, createdAt: 1, _id: 1 })
-//           .session(session);
+//     if (paymentAmount > totalOutstanding) {
+//       throw {
+//         statusCode: 400,
+//         message: `Payment exceeds outstanding balance of Rs. ${totalOutstanding}`
+//       };
+//     }
 
-//       if (pendingFees.length === 0) {
-//         throw {
-//           statusCode: 400,
-//           message: feeComponentId
-//             ? 'No outstanding balance found for the selected fee component'
-//             : 'No outstanding fee ledger found for this student'
-//         };
-//       }
+//     // 4. Generate receipt number.
+//     const year = parsedPaymentDate.getFullYear();
+//     const seq = await Sequence.getNextSequence(`receipt_no_${year}`);
+//     const receiptNo = `RCPT-${year}-${String(seq).padStart(5, '0')}`;
 
-//       // 3. Calculate outstanding balance.
-//       const totalOutstanding = pendingFees.reduce((total, fee) => {
-//         return total + Math.round(
-//           (Number(fee.amount_due) - Number(fee.amount_paid)) * 100
-//         );
-//       }, 0) / 100;
+//     // 5. Create payment record.
+//     payment = await Payment.create({
+//       student_id: actualStudentId,
+//       amount: paymentAmount,
+//       payment_date: parsedPaymentDate,
+//       mode,
+//       reference_no: reference_no || null,
+//       receipt_no: receiptNo,
+//       created_by: staffId
+//     });
 
-//       if (paymentAmount > totalOutstanding) {
-//         throw {
-//           statusCode: 400,
-//           message: `Payment exceeds outstanding balance of Rs. ${totalOutstanding}`
-//         };
-//       }
+//     // 6. Allocate payment.
+//     let remainingAmount = Math.round(paymentAmount * 100);
+//     const allocations = [];
 
-//       // 4. Generate receipt number.
-//       const year = parsedPaymentDate.getFullYear();
+//     for (const fee of pendingFees) {
+//       if (remainingAmount <= 0) break;
 
-//       const seq = await Sequence.getNextSequence(
-//         `receipt_no_${year}`,
-//         session
+//       const outstanding = Math.round(
+//         (Number(fee.amount_due) - Number(fee.amount_paid)) * 100
 //       );
 
-//       const receiptNo =
-//         `RCPT-${year}-${String(seq).padStart(5, '0')}`;
+//       if (outstanding <= 0) continue;
 
-//       // 5. Create payment record.
-//       const [payment] = await Payment.create(
-//         [{
-//           student_id: actualStudentId,
-//           amount: paymentAmount,
-//           payment_date: parsedPaymentDate,
-//           mode,
-//           reference_no: reference_no || null,
-//           receipt_no: receiptNo,
-//           created_by: staffId
-//         }],
-//         { session }
-//       );
+//       const amountToApply = Math.min(outstanding, remainingAmount);
 
-//       // 6. Allocate payment.
-//       let remainingAmount = Math.round(paymentAmount * 100);
-//       const allocations = [];
+//       // remember old values so we can undo
+//       touchedFees.push({
+//         id: fee._id,
+//         paid: fee.amount_paid,
+//         status: fee.status
+//       });
 
-//       for (const fee of pendingFees) {
-//         if (remainingAmount <= 0) break;
+//       fee.amount_paid =
+//         Math.round(Number(fee.amount_paid) * 100 + amountToApply) / 100;
 
+//       fee.status = fee.amount_paid >= fee.amount_due ? 'paid' : 'partial';
+
+//       await fee.save();
+
+//       allocations.push({
+//         payment_id: payment._id,
+//         student_fee_id: fee._id,
+//         amount: amountToApply / 100
+//       });
+
+//       remainingAmount -= amountToApply;
+//     }
+
+//     // 7. Ensure complete allocation.
+//     if (remainingAmount !== 0) {
+//       throw { statusCode: 400, message: 'Payment could not be fully allocated' };
+//     }
+
+//     // 8. Save allocation records.
+//     await PaymentAllocation.insertMany(allocations);
+
+//     // 9. Calculate overall student balance.
+//     const updatedFees = await StudentFee.find({ student_id: actualStudentId });
+
+//     const balanceAfter =
+//       updatedFees.reduce((total, fee) => {
 //         const outstanding = Math.round(
 //           (Number(fee.amount_due) - Number(fee.amount_paid)) * 100
 //         );
+//         return total + Math.max(0, outstanding);
+//       }, 0) / 100;
 
-//         if (outstanding <= 0) continue;
+//     // 10. Update payment balance.
+//     payment.balance_after = balanceAfter;
+//     await payment.save();
 
-//         const amountToApply = Math.min(
-//           outstanding,
-//           remainingAmount
-//         );
-
-//         fee.amount_paid = Math.round(
-//           (Number(fee.amount_paid) * 100 + amountToApply)
-//         ) / 100;
-
-//         if (fee.amount_paid >= fee.amount_due) {
-//           fee.status = 'paid';
-//         } else {
-//           fee.status = 'partial';
-//         }
-
-//         await fee.save({ session });
-
-//         allocations.push({
-//           payment_id: payment._id,
-//           student_fee_id: fee._id,
-//           amount: amountToApply / 100
-//         });
-
-//         remainingAmount -= amountToApply;
-//       }
-
-//       // 7. Ensure complete allocation.
-//       if (remainingAmount !== 0) {
-//         throw {
-//           statusCode: 400,
-//           message: 'Payment could not be fully allocated'
-//         };
-//       }
-
-//       // 8. Save allocation records.
-//       await PaymentAllocation.insertMany(
-//         allocations,
-//         { session }
-//       );
-
-//       // 9. Calculate overall student balance.
-//       const updatedFees = await StudentFee.find({
-//         student_id: actualStudentId
-//       }).session(session);
-
-//       const balanceAfterPaise = updatedFees.reduce(
-//         (total, fee) => {
-//           const outstanding = Math.round(
-//             (Number(fee.amount_due) - Number(fee.amount_paid)) * 100
-//           );
-
-//           return total + Math.max(0, outstanding);
-//         },
-//         0
-//       );
-
-//       const balanceAfter = balanceAfterPaise / 100;
-
-//       // 10. Update payment balance.
-//       payment.balance_after = balanceAfter;
-//       await payment.save({ session });
-
-//       // 11. Record audit log.
+//     // 11. Audit log (a failure here must NOT undo a successful payment)
+//     try {
 //       await auditService.logAction({
 //         userId: staffId,
 //         action: 'RECORD_PAYMENT',
@@ -616,20 +806,31 @@
 //           fee_component_id: feeComponentId || null,
 //           allocations
 //         },
-//         ip,
-//         session
+//         ip
 //       });
+//     } catch (auditErr) {
+//       console.error('AUDIT_LOG_FAILED (payment saved):', auditErr.message);
+//     }
 
-//       result = {
-//         payment,
-//         allocations
-//       };
-//     });
+//     return { payment, allocations };
 
-//     return result;
-
-//   } finally {
-//     await session.endSession();
+//   } catch (err) {
+//     // ---- Manual rollback ----
+//     try {
+//       for (const t of touchedFees.reverse()) {
+//         await StudentFee.updateOne(
+//           { _id: t.id },
+//           { $set: { amount_paid: t.paid, status: t.status } }
+//         );
+//       }
+//       if (payment) {
+//         await PaymentAllocation.deleteMany({ payment_id: payment._id });
+//         await Payment.deleteOne({ _id: payment._id });
+//       }
+//     } catch (rollbackErr) {
+//       console.error('PAYMENT_ROLLBACK_FAILED:', rollbackErr);
+//     }
+//     throw err;
 //   }
 // };
 
@@ -1015,36 +1216,6 @@
 
 //   y += 35;
 
-//   // BALANCE DETAILS
-//   drawLine(y);
-
-//   y += 12;
-
-//   doc
-//     .font('Helvetica-Bold')
-//     .fontSize(11)
-//     .text('BALANCE DETAILS', left + 8, y);
-
-//   y += 22;
-
-//   doc.font('Helvetica').fontSize(10);
-
-//   if (receipt.balance_after !== null && receipt.balance_after !== undefined) {
-//     doc.text(
-//       `Outstanding Balance: ${formatAmount(receipt.balance_after)}`,
-//       left + 8,
-//       y
-//     );
-//   } else {
-//     doc.text(
-//       'Outstanding Balance: Not available for this historical payment',
-//       left + 8,
-//       y
-//     );
-//   }
-
-//   y += 30;
-
 //   // CANCELLED PAYMENT INFORMATION
 //   if (paymentStatus === 'CANCELLED') {
 //     doc
@@ -1131,187 +1302,206 @@
 //   ip = null
 // ) => {
 //   if (!mongoose.Types.ObjectId.isValid(paymentId)) {
-//     throw {
-//       statusCode: 400,
-//       message: 'Invalid payment ID'
-//     };
+//     throw { statusCode: 400, message: 'Invalid payment ID' };
 //   }
 
 //   if (!mongoose.Types.ObjectId.isValid(adminId)) {
-//     throw {
-//       statusCode: 400,
-//       message: 'Invalid admin ID'
-//     };
+//     throw { statusCode: 400, message: 'Invalid admin ID' };
 //   }
 
 //   if (typeof reason !== 'string' || !reason.trim()) {
-//     throw {
-//       statusCode: 400,
-//       message: 'Cancellation reason is required'
-//     };
+//     throw { statusCode: 400, message: 'Cancellation reason is required' };
 //   }
 
-//   const session = await mongoose.startSession();
-//   let result;
+//   // ---- No-transaction version (works on standalone MongoDB) ----
+//   const touchedFees = [];      // old values, used to undo if something fails
+//   let paymentClaimed = false;  // true once we flip the payment to 'cancelled'
+//   let originalPayment = null;
 
 //   try {
-//     await session.withTransaction(async () => {
+//     // 1. Fetch payment.
+//     const payment = await Payment.findById(paymentId);
 
-//       // 1. Fetch payment.
-//       const payment = await Payment.findById(paymentId)
-//         .session(session);
+//     if (!payment) {
+//       throw { statusCode: 404, message: 'Payment not found' };
+//     }
 
-//       if (!payment) {
-//         throw {
-//           statusCode: 404,
-//           message: 'Payment not found'
-//         };
-//       }
+//     if (payment.status === 'cancelled') {
+//       throw { statusCode: 409, message: 'Payment is already cancelled' };
+//     }
 
-//       if (payment.status === 'cancelled') {
-//         throw {
-//           statusCode: 409,
-//           message: 'Payment is already cancelled'
-//         };
-//       }
+//     originalPayment = {
+//       status: payment.status,
+//       amount: payment.amount,
+//       receipt_no: payment.receipt_no
+//     };
 
-//       // 2. Fetch exact payment allocations.
-//       const allocations = await PaymentAllocation.find({
-//         payment_id: payment._id
-//       }).session(session);
+//     // 2. Fetch exact payment allocations.
+//     const allocations = await PaymentAllocation.find({
+//       payment_id: payment._id
+//     });
 
-//       if (allocations.length === 0) {
-//         throw {
-//           statusCode: 409,
-//           message: 'Payment allocations not found. Cancellation requires manual reconciliation.'
-//         };
-//       }
-
-//       // 3. Verify allocation total.
-//       const allocatedPaise = allocations.reduce(
-//         (total, allocation) =>
-//           total + Math.round(Number(allocation.amount) * 100),
-//         0
-//       );
-
-//       const paymentPaise = Math.round(
-//         Number(payment.amount) * 100
-//       );
-
-//       if (allocatedPaise !== paymentPaise) {
-//         throw {
-//           statusCode: 409,
-//           message: 'Payment allocation total does not match payment amount'
-//         };
-//       }
-
-//       // 4. Reverse original allocations.
-//       const reversedAllocations = [];
-
-//       for (const allocation of allocations) {
-//         const fee = await StudentFee.findById(
-//           allocation.student_fee_id
-//         ).session(session);
-
-//         if (!fee) {
-//           throw {
-//             statusCode: 409,
-//             message: `Fee ledger record not found for allocation ${allocation._id}`
-//           };
-//         }
-
-//         if (
-//           fee.student_id.toString() !== payment.student_id.toString()
-//         ) {
-//           throw {
-//             statusCode: 409,
-//             message: 'Payment allocation belongs to a different student'
-//           };
-//         }
-
-//         const feePaidPaise = Math.round(
-//           Number(fee.amount_paid) * 100
-//         );
-
-//         const allocationPaise = Math.round(
-//           Number(allocation.amount) * 100
-//         );
-
-//         if (feePaidPaise < allocationPaise) {
-//           throw {
-//             statusCode: 409,
-//             message: `Cannot reverse allocation for ${fee.fee_name}: paid amount is insufficient`
-//           };
-//         }
-
-//         fee.amount_paid =
-//           (feePaidPaise - allocationPaise) / 100;
-
-//         if (fee.amount_paid <= 0) {
-//           fee.amount_paid = 0;
-//           fee.status = 'pending';
-//         } else if (fee.amount_paid >= fee.amount_due) {
-//           fee.status = 'paid';
-//         } else {
-//           fee.status = 'partial';
-//         }
-
-//         await fee.save({ session });
-
-//         reversedAllocations.push({
-//           student_fee_id: fee._id,
-//           fee_name: fee.fee_name,
-//           reversed_amount: allocationPaise / 100,
-//           remaining_paid: fee.amount_paid,
-//           status: fee.status
-//         });
-//       }
-
-//       // 5. Mark payment as cancelled.
-//       const oldValues = {
-//         status: payment.status,
-//         amount: payment.amount,
-//         receipt_no: payment.receipt_no
+//     if (allocations.length === 0) {
+//       throw {
+//         statusCode: 409,
+//         message: 'Payment allocations not found. Cancellation requires manual reconciliation.'
 //       };
+//     }
 
-//       payment.status = 'cancelled';
-//       payment.cancel_reason = reason.trim();
-//       payment.cancelled_by = adminId;
+//     // 3. Verify allocation total.
+//     const allocatedPaise = allocations.reduce(
+//       (total, allocation) =>
+//         total + Math.round(Number(allocation.amount) * 100),
+//       0
+//     );
 
-//       await payment.save({ session });
+//     const paymentPaise = Math.round(Number(payment.amount) * 100);
 
-//       // 6. Record cancellation audit.
+//     if (allocatedPaise !== paymentPaise) {
+//       throw {
+//         statusCode: 409,
+//         message: 'Payment allocation total does not match payment amount'
+//       };
+//     }
+
+//     // 4. Validate ALL reversals first (no writes yet).
+//     const plan = [];
+
+//     for (const allocation of allocations) {
+//       const fee = await StudentFee.findById(allocation.student_fee_id);
+
+//       if (!fee) {
+//         throw {
+//           statusCode: 409,
+//           message: `Fee ledger record not found for allocation ${allocation._id}`
+//         };
+//       }
+
+//       if (fee.student_id.toString() !== payment.student_id.toString()) {
+//         throw {
+//           statusCode: 409,
+//           message: 'Payment allocation belongs to a different student'
+//         };
+//       }
+
+//       const feePaidPaise = Math.round(Number(fee.amount_paid) * 100);
+//       const allocationPaise = Math.round(Number(allocation.amount) * 100);
+
+//       if (feePaidPaise < allocationPaise) {
+//         throw {
+//           statusCode: 409,
+//           message: `Cannot reverse allocation for ${fee.fee_name}: paid amount is insufficient`
+//         };
+//       }
+
+//       plan.push({ fee, allocationPaise });
+//     }
+
+//     // 5. Claim the payment atomically (stops two admins cancelling it at once).
+//     const claimed = await Payment.findOneAndUpdate(
+//       { _id: payment._id, status: { $ne: 'cancelled' } },
+//       {
+//         $set: {
+//           status: 'cancelled',
+//           cancel_reason: reason.trim(),
+//           cancelled_by: adminId
+//         }
+//       },
+//       { new: true }
+//     );
+
+//     if (!claimed) {
+//       throw { statusCode: 409, message: 'Payment is already cancelled' };
+//     }
+
+//     paymentClaimed = true;
+
+//     // 6. Reverse allocations.
+//     const reversedAllocations = [];
+
+//     for (const { fee, allocationPaise } of plan) {
+//       // remember old values so we can undo
+//       touchedFees.push({
+//         id: fee._id,
+//         paid: fee.amount_paid,
+//         status: fee.status
+//       });
+
+//       const feePaidPaise = Math.round(Number(fee.amount_paid) * 100);
+//       fee.amount_paid = (feePaidPaise - allocationPaise) / 100;
+
+//       if (fee.amount_paid <= 0) {
+//         fee.amount_paid = 0;
+//         fee.status = 'pending';
+//       } else if (fee.amount_paid >= fee.amount_due) {
+//         fee.status = 'paid';
+//       } else {
+//         fee.status = 'partial';
+//       }
+
+//       await fee.save();
+
+//       reversedAllocations.push({
+//         student_fee_id: fee._id,
+//         fee_name: fee.fee_name,
+//         reversed_amount: allocationPaise / 100,
+//         remaining_paid: fee.amount_paid,
+//         status: fee.status
+//       });
+//     }
+
+//     // 7. Audit log (a failure here must NOT undo a successful cancellation)
+//     try {
 //       await auditService.logAction({
 //         userId: adminId,
 //         action: 'CANCEL_PAYMENT',
 //         entity: 'Payment',
-//         entityId: payment._id,
-//         oldValues,
+//         entityId: claimed._id,
+//         oldValues: originalPayment,
 //         newValues: {
 //           status: 'cancelled',
-//           amount: payment.amount,
-//           receipt_no: payment.receipt_no,
+//           amount: claimed.amount,
+//           receipt_no: claimed.receipt_no,
 //           reason: reason.trim(),
 //           reversed_allocations: reversedAllocations
 //         },
-//         ip,
-//         session
+//         ip
 //       });
+//     } catch (auditErr) {
+//       console.error('AUDIT_LOG_FAILED (payment cancelled):', auditErr.message);
+//     }
 
-//       result = {
-//         payment_id: payment._id,
-//         receipt_no: payment.receipt_no,
-//         status: payment.status,
-//         cancel_reason: payment.cancel_reason,
-//         reversed_allocations: reversedAllocations,
-//         message: 'Payment cancelled and original allocations reversed successfully'
-//       };
-//     });
+//     return {
+//       payment_id: claimed._id,
+//       receipt_no: claimed.receipt_no,
+//       status: claimed.status,
+//       cancel_reason: claimed.cancel_reason,
+//       reversed_allocations: reversedAllocations,
+//       message: 'Payment cancelled and original allocations reversed successfully'
+//     };
 
-//     return result;
+//   } catch (err) {
+//     // ---- Manual rollback ----
+//     try {
+//       for (const t of touchedFees.reverse()) {
+//         await StudentFee.updateOne(
+//           { _id: t.id },
+//           { $set: { amount_paid: t.paid, status: t.status } }
+//         );
+//       }
 
-//   } finally {
-//     await session.endSession();
+//       if (paymentClaimed) {
+//         await Payment.updateOne(
+//           { _id: paymentId },
+//           {
+//             $set: { status: 'active', cancel_reason: null, cancelled_by: null }
+//           }
+//         );
+//       }
+//     } catch (rollbackErr) {
+//       console.error('CANCEL_ROLLBACK_FAILED:', rollbackErr);
+//     }
+//     throw err;
 //   }
 // };
 
@@ -1338,6 +1528,11 @@
 //   // ✅ ADDED: allow editing original_amount
 //   if (updateData.original_amount !== undefined) {
 //     fee.original_amount = Number(updateData.original_amount);
+//   }
+
+//   // Concession is allowed only on tuition fees
+//   if (Number(updateData.concession_amount) > 0 && !isTuition(fee.fee_name)) {
+//     throw { statusCode: 400, message: 'Concession is allowed only on tuition fees' };
 //   }
 
 //   // ✅ ADDED: allow editing concession_amount
@@ -1420,7 +1615,314 @@
 //   return fee;
 // };
 
+// // // ================= 9. EDIT STUDENT TOTAL FEE (Super Admin) =================
+// // // Changes the student's total fee by spreading the difference across the
+// // // unpaid, non-surcharge ledger rows (proportional to what is still pending).
+// // // Paid amounts are never touched.
+// // exports.updateStudentTotalFee = async (studentId, newTotalFee, reason, adminId, ip = null) => {
+// //   if (!mongoose.Types.ObjectId.isValid(studentId)) {
+// //     throw { statusCode: 400, message: 'Invalid student ID' };
+// //   }
+
+// //   const newTotal = Number(newTotalFee);
+// //   if (!Number.isFinite(newTotal) || newTotal < 0) {
+// //     throw { statusCode: 400, message: 'Total fee must be a valid non-negative number' };
+// //   }
+
+// //   const toPaise = (n) => Math.round(Number(n || 0) * 100);
+
+// //   const session = await mongoose.startSession();
+// //   let result;
+// //   let auditPayload;
+
+// //   try {
+// //     await session.withTransaction(async () => {
+// //       const fees = await StudentFee.find({ student_id: studentId })
+// //         .sort({ due_date: 1, installment_number: 1 })
+// //         .session(session);
+
+// //       if (!fees.length) {
+// //         throw { statusCode: 404, message: 'No fee records found for this student' };
+// //       }
+
+// //       const oldValues = fees.map((f) => ({
+// //         _id: f._id,
+// //         fee_name: f.fee_name,
+// //         installment_number: f.installment_number,
+// //         amount_due: f.amount_due,
+// //         status: f.status,
+// //       }));
+
+// //       const currentPaise = fees.reduce((s, f) => s + toPaise(f.amount_due), 0);
+// //       const paidPaise = fees.reduce((s, f) => s + toPaise(f.amount_paid), 0);
+// //       const newPaise = toPaise(newTotal);
+
+// //       if (newPaise < paidPaise) {
+// //         throw {
+// //           statusCode: 400,
+// //           message: `Total fee (${newTotal}) cannot be less than the amount already paid (${paidPaise / 100}).`,
+// //         };
+// //       }
+
+// //       const diff = newPaise - currentPaise;
+// //       if (diff === 0) {
+// //         throw { statusCode: 400, message: 'New total fee is the same as the current total fee' };
+// //       }
+
+// //       // Rows that can absorb the change: not a surcharge, not fully paid
+// //       const pendingOf = (f) => toPaise(f.amount_due) - toPaise(f.amount_paid);
+// //       const editable = fees.filter((f) => !f.is_surcharge && pendingOf(f) > 0);
+
+// //       if (!editable.length) {
+// //         throw {
+// //           statusCode: 409,
+// //           message: 'No unpaid fee rows available to adjust. Use the ledger edit for a specific row.',
+// //         };
+// //       }
+
+// //       const pendingSum = editable.reduce((s, f) => s + pendingOf(f), 0);
+
+// //       if (diff < 0 && Math.abs(diff) > pendingSum) {
+// //         throw {
+// //           statusCode: 400,
+// //           message: 'Reduction is more than the unpaid balance of editable rows.',
+// //         };
+// //       }
+
+// //       // Proportional split (in paise)
+// //       const shares = editable.map((f) => Math.trunc((diff * pendingOf(f)) / pendingSum));
+// //       let remainder = diff - shares.reduce((s, x) => s + x, 0);
+// //       const step = remainder > 0 ? 1 : -1;
+
+// //       // Hand out leftover paise one by one, without making any row's pending negative
+// //       let guard = 0;
+// //       while (remainder !== 0 && guard < 100000) {
+// //         for (let i = 0; i < editable.length && remainder !== 0; i++) {
+// //           if (pendingOf(editable[i]) + shares[i] + step >= 0) {
+// //             shares[i] += step;
+// //             remainder -= step;
+// //           }
+// //         }
+// //         guard++;
+// //       }
+
+// //       // Apply
+// //       for (let i = 0; i < editable.length; i++) {
+// //         const f = editable[i];
+// //         f.amount_due = (toPaise(f.amount_due) + shares[i]) / 100;
+
+// //         if (toPaise(f.amount_paid) >= toPaise(f.amount_due)) f.status = 'paid';
+// //         else if (toPaise(f.amount_paid) > 0) f.status = 'partial';
+// //         else f.status = 'pending';
+
+// //         f.updated_by = adminId;
+// //         await f.save({ session });
+// //       }
+
+// //       result = {
+// //         student_id: studentId,
+// //         old_total_fee: currentPaise / 100,
+// //         new_total_fee: newPaise / 100,
+// //         total_paid: paidPaise / 100,
+// //         pending: (newPaise - paidPaise) / 100,
+// //         rows_updated: editable.length,
+// //       };
+
+// //       auditPayload = {
+// //         oldValues,
+// //         newValues: {
+// //           total_fee: newPaise / 100,
+// //           reason,
+// //           rows: editable.map((f) => ({ _id: f._id, amount_due: f.amount_due, status: f.status })),
+// //         },
+// //       };
+// //     });
+// //   } finally {
+// //     await session.endSession();
+// //   }
+
+// //   // Audit log (after the transaction commits)
+// //   await auditService.logAction({
+// //     userId: adminId,
+// //     action: 'UPDATE_STUDENT_TOTAL_FEE',
+// //     entity: 'StudentFee',
+// //     entityId: studentId,
+// //     oldValues: auditPayload.oldValues,
+// //     newValues: auditPayload.newValues,
+// //     ip,
+// //   });
+
+// //   return result;
+// // };
+// exports.updateStudentTotalFee = async (studentId, newTotalFee, reason, adminId, ip = null) => {
+//   if (!mongoose.Types.ObjectId.isValid(studentId)) {
+//     throw { statusCode: 400, message: 'Invalid student ID' };
+//   }
+
+//   const newTotal = Number(newTotalFee);
+//   if (!Number.isFinite(newTotal) || newTotal < 0) {
+//     throw { statusCode: 400, message: 'Total fee must be a valid non-negative number' };
+//   }
+
+//   const toPaise = (n) => Math.round(Number(n || 0) * 100);
+
+//   // ---- No-transaction version (works on standalone MongoDB) ----
+//   const touched = []; // old values, used to undo if a save fails midway
+
+//   try {
+//     const fees = await StudentFee.find({ student_id: studentId }).sort({
+//       due_date: 1,
+//       installment_number: 1,
+//     });
+
+//     if (!fees.length) {
+//       throw { statusCode: 404, message: 'No fee records found for this student' };
+//     }
+
+//     const oldValues = fees.map((f) => ({
+//       _id: f._id,
+//       fee_name: f.fee_name,
+//       installment_number: f.installment_number,
+//       amount_due: f.amount_due,
+//       original_amount: f.original_amount,
+//       status: f.status,
+//     }));
+
+//     const currentPaise = fees.reduce((s, f) => s + toPaise(f.amount_due), 0);
+//     const paidPaise = fees.reduce((s, f) => s + toPaise(f.amount_paid), 0);
+//     const newPaise = toPaise(newTotal);
+
+//     if (newPaise < paidPaise) {
+//       throw {
+//         statusCode: 400,
+//         message: `Total fee (${newTotal}) cannot be less than the amount already paid (${paidPaise / 100}).`,
+//       };
+//     }
+
+//     const diff = newPaise - currentPaise;
+//     if (diff === 0) {
+//       throw { statusCode: 400, message: 'New total fee is the same as the current total fee' };
+//     }
+
+//     // Rows that can absorb the change: not a surcharge, not fully paid
+//     const pendingOf = (f) => toPaise(f.amount_due) - toPaise(f.amount_paid);
+//     const editable = fees.filter((f) => !f.is_surcharge && pendingOf(f) > 0);
+
+//     if (!editable.length) {
+//       throw {
+//         statusCode: 409,
+//         message: 'No unpaid fee rows available to adjust. Use the ledger edit for a specific row.',
+//       };
+//     }
+
+//     const pendingSum = editable.reduce((s, f) => s + pendingOf(f), 0);
+
+//     if (diff < 0 && Math.abs(diff) > pendingSum) {
+//       throw {
+//         statusCode: 400,
+//         message: 'Reduction is more than the unpaid balance of editable rows.',
+//       };
+//     }
+
+//     // Proportional split (in paise)
+//     const shares = editable.map((f) => Math.trunc((diff * pendingOf(f)) / pendingSum));
+//     let remainder = diff - shares.reduce((s, x) => s + x, 0);
+//     const step = remainder > 0 ? 1 : -1;
+
+//     // Hand out leftover paise one by one, without making any row's pending negative
+//     let guard = 0;
+//     while (remainder !== 0 && guard < 100000) {
+//       for (let i = 0; i < editable.length && remainder !== 0; i++) {
+//         if (pendingOf(editable[i]) + shares[i] + step >= 0) {
+//           shares[i] += step;
+//           remainder -= step;
+//         }
+//       }
+//       guard++;
+//     }
+
+//     // Apply. Concession is kept as is; original_amount moves by the same share
+//     // so that original_amount - concession_amount stays equal to amount_due.
+//     for (let i = 0; i < editable.length; i++) {
+//       const f = editable[i];
+
+//       touched.push({
+//         id: f._id,
+//         amount_due: f.amount_due,
+//         original_amount: f.original_amount,
+//         status: f.status,
+//         updated_by: f.updated_by,
+//       });
+
+//       f.amount_due = (toPaise(f.amount_due) + shares[i]) / 100;
+//       f.original_amount = (toPaise(f.original_amount) + shares[i]) / 100;
+
+//       if (toPaise(f.amount_paid) >= toPaise(f.amount_due)) f.status = 'paid';
+//       else if (toPaise(f.amount_paid) > 0) f.status = 'partial';
+//       else f.status = 'pending';
+
+//       f.updated_by = adminId;
+//       await f.save();
+//     }
+
+//     const result = {
+//       student_id: studentId,
+//       old_total_fee: currentPaise / 100,
+//       new_total_fee: newPaise / 100,
+//       total_paid: paidPaise / 100,
+//       pending: (newPaise - paidPaise) / 100,
+//       rows_updated: editable.length,
+//     };
+
+//     // Audit log (a failure here must NOT undo a successful update)
+//     try {
+//       await auditService.logAction({
+//         userId: adminId,
+//         action: 'UPDATE_STUDENT_TOTAL_FEE',
+//         entity: 'StudentFee',
+//         entityId: studentId,
+//         oldValues,
+//         newValues: {
+//           total_fee: newPaise / 100,
+//           reason,
+//           rows: editable.map((f) => ({
+//             _id: f._id,
+//             amount_due: f.amount_due,
+//             original_amount: f.original_amount,
+//             status: f.status,
+//           })),
+//         },
+//         ip,
+//       });
+//     } catch (auditErr) {
+//       console.error('AUDIT_LOG_FAILED (total fee updated):', auditErr.message);
+//     }
+
+//     return result;
+//   } catch (err) {
+//     // ---- Manual rollback ----
+//     try {
+//       for (const t of touched.reverse()) {
+//         await StudentFee.updateOne(
+//           { _id: t.id },
+//           {
+//             $set: {
+//               amount_due: t.amount_due,
+//               original_amount: t.original_amount,
+//               status: t.status,
+//               updated_by: t.updated_by,
+//             },
+//           }
+//         );
+//       }
+//     } catch (rollbackErr) {
+//       console.error('TOTAL_FEE_ROLLBACK_FAILED:', rollbackErr);
+//     }
+//     throw err;
+//   }
+// };
 const mongoose = require('mongoose');
+const { isTuition, limitToTuition } = require('../models/ConcessionMaster');
 const Student = require('../../students/models/Student');
 const PaymentAllocation = require('../models/PaymentAllocation');
 const auditService = require('../../audit/services/auditService');
@@ -1432,6 +1934,24 @@ const Payment = require('../models/Payment');
 const Sequence = require('../../courses/models/Sequence');
 const ConcessionMaster = require('../models/ConcessionMaster'); // ✅ ADDED
 const PDFDocument = require('pdfkit');
+
+const numberToWords = (num) => {
+  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
+    'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const words = (n) => {
+    if (n < 20) return ones[n];
+    if (n < 100) return `${tens[Math.floor(n / 10)]} ${ones[n % 10]}`.trim();
+    if (n < 1000) return `${ones[Math.floor(n / 100)]} Hundred ${words(n % 100)}`.trim();
+    if (n < 100000) return `${words(Math.floor(n / 1000))} Thousand ${words(n % 1000)}`.trim();
+    if (n < 10000000) return `${words(Math.floor(n / 100000))} Lakh ${words(n % 100000)}`.trim();
+    return `${words(Math.floor(n / 10000000))} Crore ${words(n % 10000000)}`.trim();
+  };
+  const total = Math.round(Number(num || 0) * 100);
+  const rupees = Math.floor(total / 100);
+  const paise = total % 100;
+  return `Rupees ${words(rupees) || 'Zero'}${paise ? ` and ${words(paise)} Paise` : ''} Only`;
+};
 
 // ================= 1. FEE LEDGER =================
 exports.generateFeeLedger = async (studentId, courseId, adminId = null, ip = null, customPlan = null) => {
@@ -1468,6 +1988,7 @@ exports.generateFeeLedger = async (studentId, courseId, adminId = null, ip = nul
   let concession = null;
   if (student.concession_id) {
     concession = await ConcessionMaster.findById(student.concession_id).lean();
+    concession = limitToTuition(concession, components);
   }
 
   // ── 4. Find which (component, installment) pairs already exist ──
@@ -2036,7 +2557,7 @@ exports.recordPayment = async (
     throw { statusCode: 400, message: 'Payment amount must be greater than zero' };
   }
 
-  if (!['cash', 'upi', 'bank', 'cheque'].includes(mode)) {
+  if (!['cash', 'upi', 'card', 'bank', 'cheque'].includes(mode)) {
     throw { statusCode: 400, message: 'Invalid payment mode' };
   }
 
@@ -2117,10 +2638,16 @@ exports.recordPayment = async (
     const seq = await Sequence.getNextSequence(`receipt_no_${year}`);
     const receiptNo = `RCPT-${year}-${String(seq).padStart(5, '0')}`;
 
+    // 2% extra charge for card payments. Fee balance reduces only by paymentAmount.
+    const cardCharge = mode === 'card' ? Math.round(paymentAmount * 2) / 100 : 0;
+    const totalAmount = Math.round((paymentAmount + cardCharge) * 100) / 100;
+
     // 5. Create payment record.
     payment = await Payment.create({
       student_id: actualStudentId,
       amount: paymentAmount,
+      card_charge: cardCharge,
+      total_amount: totalAmount,
       payment_date: parsedPaymentDate,
       mode,
       reference_no: reference_no || null,
@@ -2200,6 +2727,8 @@ exports.recordPayment = async (
         newValues: {
           student_id: actualStudentId,
           amount: paymentAmount,
+          card_charge: cardCharge,
+          total_amount: totalAmount,
           mode,
           receipt_no: receiptNo,
           balance_after: balanceAfter,
@@ -2296,6 +2825,8 @@ exports.getReceiptData = async (paymentId) => {
       ? student.batch_id.name
       : null,
     amount: payment.amount,
+    card_charge: payment.card_charge || 0,
+    total_amount: payment.total_amount ?? payment.amount,
     mode: payment.mode,
     reference_no: payment.reference_no,
     balance_after: payment.balance_after ?? null,
@@ -2581,6 +3112,15 @@ exports.generateReceiptPDF = async (paymentId) => {
 
   y += 15;
 
+  // CARD CHARGE BREAKUP
+  if (receipt.card_charge > 0) {
+    doc.font('Helvetica').fontSize(10);
+    doc.text(`Fee Amount: ${formatAmount(receipt.amount)}`, left + 8, y);
+    y += 18;
+    doc.text(`Card Charge (2%): ${formatAmount(receipt.card_charge)}`, left + 8, y);
+    y += 22;
+  }
+
   // TOTAL AMOUNT
   doc
     .font('Helvetica-Bold')
@@ -2588,7 +3128,7 @@ exports.generateReceiptPDF = async (paymentId) => {
     .text('TOTAL AMOUNT RECEIVED:', left + 8, y);
 
   doc.text(
-    formatAmount(receipt.amount),
+    formatAmount(receipt.total_amount),
     right - 160,
     y,
     {
@@ -2610,41 +3150,11 @@ exports.generateReceiptPDF = async (paymentId) => {
   doc
     .font('Helvetica')
     .fontSize(10)
-    .text(numberToWords(receipt.amount), left + 8, y, {
+    .text(numberToWords(receipt.total_amount), left + 8, y, {
       width: contentWidth - 20
     });
 
   y += 35;
-
-  // BALANCE DETAILS
-  drawLine(y);
-
-  y += 12;
-
-  doc
-    .font('Helvetica-Bold')
-    .fontSize(11)
-    .text('BALANCE DETAILS', left + 8, y);
-
-  y += 22;
-
-  doc.font('Helvetica').fontSize(10);
-
-  if (receipt.balance_after !== null && receipt.balance_after !== undefined) {
-    doc.text(
-      `Outstanding Balance: ${formatAmount(receipt.balance_after)}`,
-      left + 8,
-      y
-    );
-  } else {
-    doc.text(
-      'Outstanding Balance: Not available for this historical payment',
-      left + 8,
-      y
-    );
-  }
-
-  y += 30;
 
   // CANCELLED PAYMENT INFORMATION
   if (paymentStatus === 'CANCELLED') {
@@ -2958,6 +3468,11 @@ exports.updateFeeLedger = async (feeId, updateData, adminId, ip = null) => {
   // ✅ ADDED: allow editing original_amount
   if (updateData.original_amount !== undefined) {
     fee.original_amount = Number(updateData.original_amount);
+  }
+
+  // Concession is allowed only on tuition fees
+  if (Number(updateData.concession_amount) > 0 && !isTuition(fee.fee_name)) {
+    throw { statusCode: 400, message: 'Concession is allowed only on tuition fees' };
   }
 
   // ✅ ADDED: allow editing concession_amount
