@@ -114,6 +114,7 @@
 // module.exports = { modules, systemRoles, code, slug, CRUD };
 
 // config/permissionCatalog.js
+// config/permissionCatalog.js
 const CRUD = ['CREATE', 'VIEW', 'UPDATE', 'DELETE'];
 
 const slug = (s) =>
@@ -151,7 +152,6 @@ const modules = [
     tab('Digital Material'),
     tab('Default Setting'),
   ]),
-
   M('STUDY MATERIAL', 'Material Distribution', 'Academics', ['VIEW', 'CREATE', 'UPDATE', 'EXPORT']),   // NEW
 
   // ---------- Exams ----------
@@ -166,20 +166,19 @@ const modules = [
   M('TC/LC', 'TC/LC', 'Students', ['CREATE', 'VIEW', 'APPROVE', 'REJECT']),
   M('ICARDS', 'ICards', 'Students', CRUD),   // NEW (code: icards.icards.*)
 
- // ---------- Finance ----------
+  // ---------- Finance ----------
   M('FEES', 'Fees', 'Finance', ['CREATE', 'VIEW', 'UPDATE', 'CANCEL'], [tab('PENDING FEES'), tab('RECENT PAYMENTS')]),
   M('FEE CATEGORY', 'Fee Category', 'Finance', CRUD),
   M('FEES', 'Concessions', 'Finance', CRUD),   // NEW (code: fees.concessions.*)
-  M('ACCOUNTS', 'Create Account', 'Finance', ['VIEW', 'CREATE', 'UPDATE', 'VERIFY'], [   // NEW: accountRoutes.js checks accounts.create_account.view/create/update/verify
-    tab('Salary Master'),
-    tab('Salary Entries'),
-    tab('Expenses'),
-    tab('Expense Master'),
-    tab('Expense Summary'),
-    tab('Account Ledger'),
-    tab('Cash Advances'),
-    tab('Cash Vouchers'),
-  ]),   // tabs = which Accounts menu items a person sees (same idea as Study Material tabs)
+  // ---------- Accounts: one page per screen, one permission per button ----------
+  M('ACCOUNTS', 'Salary Master', 'Finance', ['VIEW', 'CREATE', 'UPDATE']),                 // create = Add salary, update = Edit
+  M('ACCOUNTS', 'Salary Entries', 'Finance', ['VIEW', 'CREATE']),                          // create = Add salary entry
+  M('ACCOUNTS', 'Expenses', 'Finance', ['VIEW', 'CREATE', 'BILLS', 'PRINT', 'VERIFY', 'REJECT']),   // create = Add expense, bills = Bills (view/upload), print = Print
+  M('ACCOUNTS', 'Expense Master', 'Finance', ['VIEW', 'CREATE']),                          // create = Add expense type
+  M('ACCOUNTS', 'Expense Summary', 'Finance', ['VIEW']),                                   // weekly / monthly totals
+  M('ACCOUNTS', 'Account Ledger', 'Finance', ['VIEW']),
+  M('ACCOUNTS', 'Cash Advances', 'Finance', ['VIEW', 'CREATE', 'RECORD_SPENDING', 'RETURN_REST']),  // create = Give advance
+  M('ACCOUNTS', 'Cash Vouchers', 'Finance', ['VIEW', 'CREATE', 'VERIFY', 'REJECT']),       // create = Add voucher
 
   // ---------- Library ----------
   M('LIBRARY', 'Books', 'Library', CRUD),
@@ -212,11 +211,7 @@ const systemRoles = {
     { module: 'ENQUIRIES' },
     { module: 'STUDENTS' },
     { module: 'TC/LC' },
-
-    { module: 'FEES', actions: ['CREATE', 'VIEW', 'UPDATE'] },
-
     { module: 'FEES', pages: ['Fees'], actions: ['CREATE', 'VIEW', 'UPDATE'] },   // not Concessions (admin ticks that per user)
-
     { module: 'FEE CATEGORY' },
     { module: 'LIBRARY', actions: ['VIEW'] },
     { module: 'REPORTS' },
