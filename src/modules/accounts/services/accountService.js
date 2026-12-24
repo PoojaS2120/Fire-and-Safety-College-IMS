@@ -43,6 +43,10 @@
 //   const basic = round2(body.basic ?? master.basic);
 //   const allowances = round2(body.allowances ?? master.allowances);
 //   const deductions = round2(body.deductions ?? master.deductions);
+//   // also rejects text such as "abc", which would otherwise become NaN
+//   if (![allowances, deductions].every((n) => Number.isFinite(n) && n >= 0)) {
+//     throw fail(400, 'allowances and deductions must be numbers, 0 or more');
+//   }
 //   const net = toAmount(basic + allowances - deductions);
 
 //   // unique index blocks paying the same month twice (returns 409)
@@ -53,6 +57,8 @@
 //     basic,
 //     allowances,
 //     deductions,
+//     allowance_reason: body.allowance_reason,
+//     deduction_reason: body.deduction_reason,
 //     net,
 //     paid_date: body.paid_date,
 //     mode: body.mode,
@@ -363,7 +369,7 @@
 //   getExpenseSummary,
 //   expensePdf,
 // };
-
+const XLSX = require('xlsx');
 const mongoose = require('mongoose');
 const PDFDocument = require('pdfkit');
 const M = require('../models/accountModels');
@@ -885,7 +891,146 @@ const expensePdf = async (id) => {
   return doc;
 };
 
+// ---------- Excel exports ----------
+// With no filters, every record is exported (no 1000-row limit).
+const xlDate = (d) => (d
+  ? new Date(d).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }).replace(/\//g, '-')
+  : '');
+
+// columns: [header, (row) => value, width]
+const sheet = (workbook, name, columns, rows) => {
+  const ws = XLSX.utils.aoa_to_sheet([
+    columns.map((c) => c[0]),
+    ...rows.map((r) => columns.map((c) => c[1](r) ?? '')),
+  ]);
+  ws['!cols'] = columns.map((c) => ({ wch: c[2] || 15 }));
+  XLSX.utils.book_append_sheet(workbook, ws, name);
+};
+
+const expenseColumns = [
+  ['Expense No', (e) => e.expense_no, 18],
+  ['Date', (e) => xlDate(e.date), 12],
+  ['Expense Type', (e) => e.expense_type_id?.name, 20],
+  ['Reason', (e) => e.reason, 40],
+  ['Amount', (e) => e.amount],
+  ['Status', (e) => e.status, 12],
+];
+
+const only = (value, allowed, key) => (allowed.includes(value) ? { [key]: value } : {});
+
+const exporters = {
+  'salary-entries': async (wb, q) => {
+    const rows = await M.SalaryEntry.find(q.month ? { month: String(q.month) } : {})
+      .sort({ month: -1, paid_date: -1 }).lean();
+    sheet(wb, 'Salary Entries', [
+      ['Staff', (r) => r.staff_name, 25],
+      ['Month', (r) => r.month, 10],
+      ['Basic', (r) => r.basic],
+      ['Allowance', (r) => r.allowances],
+      ['Allowance Reason', (r) => r.allowance_reason, 30],
+      ['Deduction', (r) => r.deductions],
+      ['Deduction Reason', (r) => r.deduction_reason, 30],
+      ['Net Paid', (r) => r.net],
+      ['Mode', (r) => r.mode, 10],
+      ['Paid On', (r) => xlDate(r.paid_date), 12],
+    ], rows);
+  },
+
+  expenses: async (wb, q) => {
+    const status = only(q.status, ['pending', 'verified', 'rejected'], 'status');
+    const rows = await M.Expense.find({ ...status, ...dateRange(q) })
+      .populate('expense_type_id', 'name').sort({ date: -1 }).lean();
+    sheet(wb, 'Expenses', expenseColumns, rows);
+  },
+
+  'expense-summary': async (wb, q) => {
+    const rows = await getExpenseSummary(q);
+    sheet(wb, 'Expense Summary', [
+      [q.period === 'week' ? 'Week Starting' : 'Month Starting', (r) => xlDate(r.period_start), 16],
+      ['Expense Type', (r) => r.expense_type, 25],
+      ['No. of Expenses', (r) => r.count],
+      ['Total', (r) => r.total],
+    ], rows);
+  },
+
+  ledger: async (wb, q) => {
+    const period = q.date || (q.fromDate && q.toDate)
+      ? q
+      : { fromDate: '1970-01-01', toDate: '2999-12-31' };
+    const d = await getLedger(period);
+    const rows = [
+      { description: 'Opening Balance', money_in: d.opening_balance },
+      ...d.entries,
+      { description: 'Total (without opening balance)', money_in: d.total_in, money_out: d.total_out },
+      { description: 'Closing Balance', money_in: d.closing_balance },
+    ];
+    sheet(wb, 'Day Book', [
+      ['Date', (r) => xlDate(r.date), 12],
+      ['Receipt/VC No', (r) => r.ref_no, 20],
+      ['Voucher Type', (r) => r.source?.replace(/_/g, ' '), 16],
+      ['Account Head', (r) => r.name, 25],
+      ['Narration', (r) => r.description, 50],
+      ['Debit', (r) => r.money_in],
+      ['Credit', (r) => r.money_out],
+      ['Contra Transfer', (r) => r.transfer || ''],
+    ], rows);
+  },
+
+  advances: async (wb, q) => {
+    const advances = await M.Advance.find(only(q.status, ['open', 'closed'], 'status'))
+      .sort({ date: -1 }).lean();
+    sheet(wb, 'Advances', [
+      ['Advance No', (a) => a.advance_no, 18],
+      ['Date', (a) => xlDate(a.date), 12],
+      ['Given To', (a) => a.given_to, 25],
+      ['Purpose', (a) => a.purpose, 35],
+      ['Advance', (a) => a.amount],
+      ['Spent', (a) => a.adjusted_amount],
+      ['Returned', (a) => a.returned_amount],
+      ['Returned On', (a) => xlDate(a.returned_at), 14],
+      ['Left', (a) => round2(a.amount - a.adjusted_amount - a.returned_amount)],
+      ['Status', (a) => a.status, 10],
+    ], advances);
+
+    // second sheet: where each advance was spent
+    const byId = new Map(advances.map((a) => [String(a._id), a]));
+    const spending = await M.Expense.find({ advance_id: { $in: advances.map((a) => a._id) } })
+      .populate('expense_type_id', 'name').sort({ date: -1 }).lean();
+    sheet(wb, 'Advance Spending', [
+      ['Advance No', (e) => byId.get(String(e.advance_id))?.advance_no, 18],
+      ['Given To', (e) => byId.get(String(e.advance_id))?.given_to, 25],
+      ...expenseColumns,
+    ], spending);
+  },
+
+  vouchers: async (wb, q) => {
+    const rows = await M.Voucher.find({
+      ...only(q.type, ['contra', 'cash'], 'type'),
+      ...only(q.status, ['pending', 'verified', 'rejected'], 'status'),
+      ...dateRange(q),
+    }).sort({ date: -1 }).lean();
+    sheet(wb, 'Cash Vouchers', [
+      ['Voucher No', (v) => v.voucher_no, 18],
+      ['Date', (v) => xlDate(v.date), 12],
+      ['Type', (v) => v.type, 10],
+      ['Direction', (v) => v.direction, 10],
+      ['From', (v) => v.from_account, 25],
+      ['To', (v) => v.to_account, 25],
+      ['Narration', (v) => v.narration, 40],
+      ['Amount', (v) => v.amount],
+      ['Status', (v) => v.status, 12],
+    ], rows);
+  },
+};
+
+const exportExcel = async (report, query = {}) => {
+  const workbook = XLSX.utils.book_new();
+  await exporters[report](workbook, query);
+  return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+};
+
 module.exports = {
+  exportExcel,
   fail,
   assertId,
   toAmount,
