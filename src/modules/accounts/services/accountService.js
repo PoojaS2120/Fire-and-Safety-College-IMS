@@ -1,4 +1,3 @@
-
 // const mongoose = require('mongoose');
 // const PDFDocument = require('pdfkit');
 // const M = require('../models/accountModels');
@@ -511,22 +510,176 @@ const verify = async (Model, id, { status, remark }, userId) => {
   return row;
 };
 
-const createVoucher = async (body, userId) => {
+const clean = (value) => String(value ?? '').trim();
+
+// Validates a voucher body and returns the fields to save (used by create and edit).
+const voucherData = async (body) => {
   if (!['contra', 'cash'].includes(body.type)) throw fail(400, 'type must be contra or cash');
-  if (body.type === 'cash' && !['in', 'out'].includes(body.direction)) {
-    throw fail(400, 'Cash voucher needs direction: in or out');
-  }
-  return M.Voucher.create({
-    voucher_no: await nextNumber(body.type === 'contra' ? 'CON' : 'CSH'),
+  const data = {
     type: body.type,
-    direction: body.type === 'cash' ? body.direction : null,
-    from_account: body.from_account,
-    to_account: body.to_account,
+    direction: null,
+    from_account: clean(body.from_account),
+    to_account: clean(body.to_account),
+    party_name: '',
+    place: '',
+    expense_type_id: null,
     amount: toAmount(body.amount),
-    date: body.date,
-    narration: body.narration,
-    created_by: userId,
+  };
+  if (body.date) {
+    data.date = new Date(body.date);
+    if (Number.isNaN(data.date.getTime())) throw fail(400, 'date is not valid');
+  }
+
+  if (body.type === 'contra') {
+    if (!data.from_account || !data.to_account) throw fail(400, 'from_account and to_account are required');
+    if (data.from_account.toLowerCase() === data.to_account.toLowerCase()) {
+      throw fail(400, 'from_account and to_account must be different');
+    }
+    return data;
+  }
+
+  if (!['in', 'out'].includes(body.direction)) throw fail(400, 'Cash voucher needs direction: in or out');
+  const isIn = body.direction === 'in';
+  data.direction = body.direction;
+  data.party_name = clean(body.party_name) || (isIn ? data.from_account : data.to_account);
+  data.place = clean(body.place);
+  if (!data.party_name) throw fail(400, `party_name (${isIn ? 'received from' : 'paid to'}) is required`);
+  if (!data.place) throw fail(400, 'place is required');
+  data.from_account = isIn ? data.party_name : data.from_account || 'Cash';
+  data.to_account = isIn ? data.to_account || 'Cash' : data.party_name;
+
+  if (!isIn) {
+    if (!body.expense_type_id) throw fail(400, 'expense_type_id (expense head) is required');
+    assertId(body.expense_type_id);
+    const type = await M.ExpenseMaster.findOne({ _id: body.expense_type_id, status: 'active' });
+    if (!type) throw fail(404, 'Active expense type not found');
+    data.expense_type_id = type._id;
+  }
+  return data;
+};
+
+const createVoucher = async (body, userId) => {
+  const data = await voucherData(body);
+  // number is taken only after validation, so bad requests do not leave gaps
+  data.voucher_no = await nextNumber(data.type === 'contra' ? 'CON' : 'CSH');
+  return M.Voucher.create({ ...data, created_by: userId });
+};
+
+const getVoucher = async (id) => {
+  assertId(id);
+  const row = await M.Voucher.findById(id)
+    .populate('expense_type_id', 'name')
+    .populate('created_by', 'name')
+    .populate('verified_by', 'name');
+  if (!row) throw fail(404, 'Voucher not found');
+  return row;
+};
+
+// Pending or rejected vouchers can be corrected; they go back to pending. Verified ones are locked.
+const updateVoucher = async (id, body, user) => {
+  assertId(id);
+  const current = await M.Voucher.findById(id).lean();
+  if (!current) throw fail(404, 'Voucher not found');
+  if (current.status === 'verified') throw fail(409, 'A verified voucher cannot be changed');
+  if (user.role !== 'super_admin' && String(current.created_by) !== user.id) {
+    throw fail(403, 'Only the person who created this voucher can edit it');
+  }
+  // switching in <-> out swaps the sides, so the old account names must not carry over
+  const swapped = body.direction && body.direction !== current.direction;
+  const previous = swapped ? { ...current, from_account: '', to_account: '' } : current;
+  const data = await voucherData({ ...previous, ...body, type: current.type });
+  const row = await M.Voucher.findOneAndUpdate(
+    { _id: id, status: { $ne: 'verified' } },
+    { ...data, status: 'pending', verified_by: null, verified_at: null, verify_remark: '' },
+    { returnDocument: 'after', runValidators: true }
+  );
+  if (!row) throw fail(409, 'A verified voucher cannot be changed');
+  return row;
+};
+
+// Maker-checker: the creator cannot approve or reject their own voucher (Super Admin can).
+const verifyVoucher = async (id, body, user) => {
+  assertId(id);
+  const current = await M.Voucher.findById(id).select('created_by').lean();
+  if (!current) throw fail(404, 'Voucher not found');
+  if (user.role !== 'super_admin' && String(current.created_by) === user.id) {
+    throw fail(403, 'You cannot approve or reject a voucher you created');
+  }
+  if (body.status === 'rejected' && !clean(body.remark)) throw fail(400, 'remark is required to reject');
+  return verify(M.Voucher, id, body, user.id);
+};
+
+const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven',
+  'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+// Indian numbering: crore, lakh, thousand, hundred
+const words = (n) => {
+  if (n < 20) return ONES[n];
+  if (n < 100) return [TENS[Math.floor(n / 10)], ONES[n % 10]].filter(Boolean).join(' ');
+  const [size, label] = [[10000000, 'Crore'], [100000, 'Lakh'], [1000, 'Thousand'], [100, 'Hundred']]
+    .find(([s]) => n >= s);
+  return [words(Math.floor(n / size)), label, words(n % size)].filter(Boolean).join(' ');
+};
+
+const amountInWords = (amount) => {
+  const total = Math.round(amount * 100);
+  const rupees = Math.floor(total / 100);
+  const paise = total % 100;
+  return [
+    'Rupees',
+    words(rupees) || 'Zero',
+    paise ? `and ${words(paise)} Paise` : '',
+    'Only',
+  ].filter(Boolean).join(' ');
+};
+
+const voucherPdf = async (id) => {
+  const v = await getVoucher(id);
+  const title = v.type === 'contra' ? 'CONTRA VOUCHER'
+    : v.direction === 'in' ? 'CASH RECEIPT VOUCHER' : 'CASH PAYMENT VOUCHER';
+
+  const lines = [
+    ['Voucher No.', v.voucher_no],
+    ['Date', v.date.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })],
+  ];
+  if (v.type === 'contra') {
+    lines.push(['From Account', v.from_account], ['To Account', v.to_account]);
+  } else {
+    lines.push(
+      [v.direction === 'in' ? 'Received From' : 'Paid To',
+        v.party_name || (v.direction === 'in' ? v.from_account : v.to_account)],
+      ['Place', v.place || '-']
+    );
+    if (v.direction === 'out') lines.push(['Expense Head', v.expense_type_id?.name || '-']);
+  }
+  lines.push(
+    ['Amount', `Rs. ${v.amount.toFixed(2)}`],
+    ['In Words', amountInWords(v.amount)],
+    ['Status', v.status.toUpperCase()],
+    ['Prepared By', v.created_by?.name || '-']
+  );
+  if (v.status !== 'pending') {
+    lines.push([v.status === 'verified' ? 'Approved By' : 'Rejected By', v.verified_by?.name || '-']);
+    if (v.verify_remark) lines.push(['Remark', v.verify_remark]);
+  }
+
+  const doc = new PDFDocument({ size: 'A5', margin: 36 });
+  doc.font('Helvetica-Bold').fontSize(11)
+    .text('SAHYADRI COLLEGE OF FIRE ENGINEERING AND SAFETY MANAGEMENT', { align: 'center' });
+  doc.moveDown(0.5).text(title, { align: 'center' }).moveDown();
+  doc.fontSize(10);
+  lines.forEach(([label, value]) => {
+    doc.font('Helvetica-Bold').text(`${label}: `, { continued: true })
+      .font('Helvetica').text(String(value)).moveDown(0.3);
   });
+  doc.moveDown(3);
+  const y = doc.y;
+  const width = doc.page.width - 72;
+  doc.text(v.type === 'contra' ? 'Prepared By' : "Receiver's Signature", 36, y);
+  doc.text('Authorized Signature', 36, y, { width, align: 'right' });
+  doc.end();
+  return doc;
 };
 
 // ---------- Ledger (built from the source records, so it never goes stale) ----------
@@ -572,7 +725,7 @@ const ledgerEntries = async (range) => {
     M.Expense.find({ status: { $ne: 'rejected' }, advance_id: null, ...range('date') })
       .populate('expense_type_id', 'name')
       .lean(),
-    M.Voucher.find({ status: 'verified', ...range('date') }).lean(),
+    M.Voucher.find({ status: 'verified', ...range('date') }).populate('expense_type_id', 'name').lean(),
     M.Advance.find(range('date')).lean(),
     M.Advance.find({ returned_amount: { $gt: 0 }, ...range('returned_at') }).lean(),
   ]);
@@ -633,8 +786,8 @@ const ledgerEntries = async (range) => {
       particulars: `${v.voucher_no}: ${v.from_account} -> ${v.to_account}`,
       ref_no: v.voucher_no,
       // the other party: who paid us (in) or who we paid (out); contra has none
-      name: v.direction === 'in' ? v.from_account : v.direction === 'out' ? v.to_account : '',
-      description: join(`${v.from_account} -> ${v.to_account}`, v.narration),
+      name: v.party_name || (v.direction === 'in' ? v.from_account : v.direction === 'out' ? v.to_account : ''),
+      description: join(`${v.from_account} -> ${v.to_account}`, v.expense_type_id?.name, v.place),
       money_in: v.direction === 'in' ? v.amount : 0,
       money_out: v.direction === 'out' ? v.amount : 0,
       transfer: v.type === 'contra' ? v.amount : 0,
@@ -668,6 +821,17 @@ const getExpenseSummary = (query) => {
   const unit = query.period === 'week' ? 'week' : 'month';
   return M.Expense.aggregate([
     { $match: { status: { $ne: 'rejected' }, ...dateRange(query) } },
+    // approved cash payment vouchers count under their expense head too
+    {
+      $unionWith: {
+        coll: M.Voucher.collection.name,
+        pipeline: [{
+          $match: {
+            type: 'cash', direction: 'out', status: 'verified', expense_type_id: { $ne: null }, ...dateRange(query),
+          },
+        }],
+      },
+    },
     {
       $group: {
         _id: {
@@ -730,6 +894,11 @@ module.exports = {
   createSalaryEntry,
   createExpense,
   createVoucher,
+  getVoucher,
+  updateVoucher,
+  verifyVoucher,
+  voucherPdf,
+  amountInWords,
   returnAdvance,
   verify,
   getLedger,

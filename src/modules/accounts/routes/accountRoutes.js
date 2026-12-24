@@ -1,4 +1,3 @@
-
 // // Mounted at /api/v1/accounts. Express 5 forwards async errors to the error handler.
 // const express = require('express');
 // const mongoose = require('mongoose');
@@ -401,7 +400,7 @@ master('/salary-masters', M.SalaryMaster, ['staff_name', 'designation', 'basic',
 // The list feeds the expense-type dropdown on Expenses and Cash Advances, so those pages can read it too.
 // Editing a type has no button yet, so it is Super Admin only.
 master('/expense-types', M.ExpenseMaster, ['name', 'status'], {
-  list: allow('expense_master.view', 'expenses.view', 'expenses.create', 'cash_advances.view', 'cash_advances.record_spending'),
+  list: allow('expense_master.view', 'expenses.view', 'expenses.create', 'cash_advances.view', 'cash_advances.record_spending', 'cash_vouchers.create'),
   create: allow('expense_master.create'),
   update: authorize('super_admin'),
 });
@@ -491,18 +490,31 @@ router.get('/expenses/:id/documents/:docId', findExpense, billAccess('cash_advan
 router.get('/vouchers', allow('cash_vouchers.view'), async (req, res) => {
   const type = ['contra', 'cash'].includes(req.query.type) ? { type: req.query.type } : {};
   ok(res, await M.Voucher.find({ ...type, ...statusFilter(req.query), ...service.dateRange(req.query) })
+    .populate('expense_type_id', 'name')
     .sort({ date: -1 })
     .limit(1000));
 });
 router.post('/vouchers', allow('cash_vouchers.create'), async (req, res) =>
   ok(res, await service.createVoucher(req.body || {}, req.user.id), 201)
 );
+router.get('/vouchers/:id', allow('cash_vouchers.view'), async (req, res) =>
+  ok(res, await service.getVoucher(req.params.id))
+);
+router.put('/vouchers/:id', allow('cash_vouchers.create'), async (req, res) =>
+  ok(res, await service.updateVoucher(req.params.id, req.body || {}, req.user))
+);
+router.get('/vouchers/:id/print', allow('cash_vouchers.view'), async (req, res) => {
+  const pdf = await service.voucherPdf(req.params.id);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', 'inline; filename=voucher.pdf');
+  pdf.pipe(res);
+});
 
 // ---------- Verification tab ----------
 router.get('/verification', allow('expenses.verify', 'expenses.reject', 'cash_vouchers.verify', 'cash_vouchers.reject'), async (req, res) => {
   const [expenses, vouchers] = await Promise.all([
     M.Expense.find({ status: 'pending' }).populate('expense_type_id', 'name').sort({ date: 1 }),
-    M.Voucher.find({ status: 'pending' }).sort({ date: 1 }),
+    M.Voucher.find({ status: 'pending' }).populate('expense_type_id', 'name').sort({ date: 1 }),
   ]);
   ok(res, { expenses, vouchers });
 });
@@ -510,7 +522,7 @@ router.put('/expenses/:id/verify', expenseDecision, async (req, res) =>
   ok(res, await service.verify(M.Expense, req.params.id, req.body || {}, req.user.id))
 );
 router.put('/vouchers/:id/verify', voucherDecision, async (req, res) =>
-  ok(res, await service.verify(M.Voucher, req.params.id, req.body || {}, req.user.id))
+  ok(res, await service.verifyVoucher(req.params.id, req.body || {}, req.user))
 );
 
 module.exports = router;
