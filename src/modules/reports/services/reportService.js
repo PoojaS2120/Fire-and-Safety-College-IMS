@@ -112,7 +112,7 @@ const getPaymentMode = (mode) => {
   if (!mode) return null;
 
   const normalizedMode = String(mode).toLowerCase();
-  const allowedModes = ['cash', 'upi', 'bank', 'cheque'];
+  const allowedModes = ['cash', 'upi', 'credit_card', 'debit_card', 'card', 'bank', 'cheque'];
 
   if (!allowedModes.includes(normalizedMode)) {
     const error = new Error(

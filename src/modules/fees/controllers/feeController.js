@@ -2,6 +2,7 @@
 // const Student = require('../../students/models/Student');
 // const feeService = require('../services/feeService');
 // const Payment = require('../models/Payment');
+// const notificationService = require('../../notifications/services/notificationService');
 
 // // ==========================================================
 // // 1. GENERATE LEDGER (Staff only)
@@ -134,6 +135,100 @@
 // // ==========================================================
 // // 4. RECORD PAYMENT (Staff only)
 // // ==========================================================
+
+// const money = (n) =>
+//   `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
+// const dayText = (d) =>
+//   new Date(d).toLocaleDateString('en-IN', {
+//     day: '2-digit',
+//     month: 'short',
+//     year: 'numeric',
+//     timeZone: 'Asia/Kolkata',
+//   });
+
+// const studentUserId = async (studentId) =>
+//   (await Student.findById(studentId).select('user_id').lean())?.user_id;
+
+// // Only the fields the student APK is allowed to show.
+// const toStudentPayment = (p) => ({
+//   _id: p._id,
+//   payment_id: p._id,
+//   amount: Math.round((p.amount + (p.surcharge_amount || 0)) * 100) / 100,
+//   payment_date: p.payment_date,
+//   balance_after: p.balance_after ?? null,
+// });
+
+// // POST /fees/reminders/send
+// // { "studentIds": [...], "message": "optional" }  or  { "all": true, "overdueOnly": true }
+// exports.sendFeeReminders = async (req, res, next) => {
+//   try {
+//     const { studentIds, all, overdueOnly, message } = req.body || {};
+
+//     if (all !== true) {
+//       if (
+//         !Array.isArray(studentIds) ||
+//         !studentIds.length ||
+//         !studentIds.every((id) => mongoose.Types.ObjectId.isValid(id))
+//       ) {
+//         return res.status(400).json({
+//           success: false,
+//           message: 'Send studentIds (a list of student IDs) or all: true',
+//         });
+//       }
+//     }
+//     if (message !== undefined && (typeof message !== 'string' || message.length > 300)) {
+//       return res.status(400).json({ success: false, message: 'message must be text up to 300 characters' });
+//     }
+
+//     const wanted = all === true ? null : new Set(studentIds.map(String));
+//     const rows = (
+//       await feeService.getFeeReminders({ overdueOnly: overdueOnly ? 'true' : undefined })
+//     ).filter((r) => !wanted || wanted.has(String(r.id)));
+
+//     const students = await Student.find({ _id: { $in: rows.map((r) => r.id) } })
+//       .select('user_id')
+//       .lean();
+//     const userOf = new Map(students.map((s) => [String(s._id), s.user_id]));
+
+//     const today = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+//     const out = { requested: wanted ? wanted.size : rows.length, sent: 0, already_reminded: 0, no_app_account: 0 };
+
+//     for (const r of rows) {
+//       const userId = userOf.get(String(r.id));
+//       if (!userId) {
+//         out.no_app_account += 1;
+//         continue;
+//       }
+//       const due = overdueOnly ? r.overdue : r.pending;
+//       const sent = await notificationService.sendToUser(userId, {
+//         title: 'Fee reminder',
+//         message:
+//           message?.trim() ||
+//           `You have ${money(due)} pending fees. Please pay at the college office.`,
+//         type: 'fee',
+//         action_url: '/fees',
+//         dedupe_key: `fee-reminder:${today}`,
+//       });
+//       if (sent) out.sent += 1;
+//       else out.already_reminded += 1;
+//     }
+
+//     return res.status(200).json({ success: true, data: out });
+//   } catch (err) {
+//     next(err);
+//   }
+// };
+
+// exports.getFeeReminders = async (req, res, next) => {
+//   try {
+//     const data = await feeService.getFeeReminders(req.query);
+//     return res.status(200).json({ success: true, data });
+//   } catch (err) {
+//     next(err);
+//   }
+// };
+
 // exports.recordPayment = async (req, res, next) => {
 //   try {
 //     const {
@@ -187,6 +282,20 @@
 //       fee_component_id || null
 //     );
 
+//     // Tell the student: amount, date and balance only.
+//     const paid = payment?.payment;
+//     if (paid) {
+//       await notificationService.sendToUser(await studentUserId(studentId), {
+//         title: 'Payment received',
+//         message:
+//           `Payment of ${money(paid.amount + (paid.surcharge_amount || 0))} received on ${dayText(paid.payment_date)}.` +
+//           (paid.balance_after != null ? ` Balance: ${money(paid.balance_after)}.` : ''),
+//         type: 'fee',
+//         action_url: '/fees',
+//         reference_id: paid._id,
+//       });
+//     }
+
 //     return res.status(201).json({
 //       success: true,
 //       message: 'Payment recorded successfully',
@@ -239,22 +348,20 @@
 //     }
 
 //     // Reuse existing receipt JSON service.
-//     const receipt = await feeService.getReceiptData(paymentId);
+//     let receipt = await feeService.getReceiptData(paymentId);
 
-//     // Student app: only amount, date and balance
-//     const data = req.user.role === 'student'
-//       ? {
-//           payment_id: receipt.payment_id,
-//           amount: receipt.amount,
-//           payment_date: receipt.payment_date,
-//           balance_after: receipt.balance_after,
-//         }
-//       : receipt;
+//     // APK: students see only amount, date and balance.
+//     if (req.user.role === 'student') {
+//       if (payment.status !== 'active') {
+//         return res.status(404).json({ success: false, message: 'Payment not found' });
+//       }
+//       receipt = toStudentPayment(payment);
+//     }
 
 //     return res.status(200).json({
 //       success: true,
 //       message: 'Payment receipt fetched successfully',
-//       data,
+//       data: receipt,
 //     });
 //   } catch (err) {
 //     next(err);
@@ -268,32 +375,10 @@
 // exports.downloadReceipt = async (req, res, next) => {
 //   try {
 //     if (req.user.role === 'student') {
-//       const student = await Student.findOne({
-//         user_id: req.user.id,
+//       return res.status(403).json({
+//         success: false,
+//         message: 'Receipt download is available from the college office',
 //       });
-
-//       if (!student) {
-//         return res.status(404).json({
-//           success: false,
-//           message: 'Student profile not found',
-//         });
-//       }
-
-//       const payment = await Payment.findById(req.params.paymentId);
-
-//       if (!payment) {
-//         return res.status(404).json({
-//           success: false,
-//           message: 'Payment not found',
-//         });
-//       }
-
-//       if (payment.student_id.toString() !== student._id.toString()) {
-//         return res.status(403).json({
-//           success: false,
-//           message: 'You are not authorized to access this receipt',
-//         });
-//       }
 //     }
 
 //     const pdfStream = await feeService.generateReceiptPDF(
@@ -344,12 +429,26 @@
 //       });
 //     }
 
+//     const cancelled = await Payment.findById(req.params.paymentId)
+//       .select('student_id receipt_no')
+//       .lean();
+
 //     const result = await feeService.cancelPayment(
 //       req.params.paymentId,
 //       reason,
 //       req.user.id,
 //       req.ip
 //     );
+
+//     if (cancelled) {
+//       await notificationService.sendToUser(await studentUserId(cancelled.student_id), {
+//         title: 'Payment cancelled',
+//         message: `Payment ${cancelled.receipt_no} was cancelled. Please contact the college office.`,
+//         type: 'fee',
+//         action_url: '/fees',
+//         reference_id: cancelled._id,
+//       });
+//     }
 
 //     return res.status(200).json({
 //       success: true,
@@ -406,13 +505,14 @@
 
 //     const payments = await Payment.find({
 //       student_id: student._id,
+//       status: 'active',
 //     }).sort({
 //       createdAt: -1,
 //     });
 
 //     return res.status(200).json({
 //       success: true,
-//       data: payments,
+//       data: payments.map(toStudentPayment),
 //     });
 //   } catch (err) {
 //     next(err);
@@ -544,10 +644,13 @@
 //   }
 // };
 
+// ==========================================================
+//23 dec changes ..
 
 const mongoose = require('mongoose');
 const Student = require('../../students/models/Student');
 const feeService = require('../services/feeService');
+const StudentFee = require('../models/StudentFee');
 const Payment = require('../models/Payment');
 const notificationService = require('../../notifications/services/notificationService');
 
@@ -770,6 +873,51 @@ exports.sendFeeReminders = async (req, res, next) => {
 exports.getFeeReminders = async (req, res, next) => {
   try {
     const data = await feeService.getFeeReminders(req.query);
+    return res.status(200).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// PUT /reminders/:studentId/remark  { remark }  - an empty remark clears it
+exports.updateFeeRemark = async (req, res, next) => {
+  try {
+    const { studentId } = req.params;
+    const { remark } = req.body || {};
+    if (!mongoose.Types.ObjectId.isValid(studentId)) {
+      return res.status(400).json({ success: false, message: 'Invalid studentId' });
+    }
+    if (typeof remark !== 'string' || remark.trim().length > 500) {
+      return res.status(400).json({ success: false, message: 'remark must be text up to 500 characters' });
+    }
+    // Saved on all fee rows of the student; updatedAt of the fees is left unchanged.
+    const result = await StudentFee.updateMany(
+      { student_id: studentId },
+      { $set: { fee_remark: remark.trim(), fee_remark_at: new Date() } },
+      { timestamps: false }
+    );
+    if (!result.matchedCount) {
+      return res.status(404).json({ success: false, message: 'No fees found for this student' });
+    }
+    return res.status(200).json({ success: true, data: { studentId, remark: remark.trim() } });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// GET /reminders/remarks?studentIds=id1,id2  ->  { id1: 'remark' }
+exports.getFeeRemarks = async (req, res, next) => {
+  try {
+    const ids = String(req.query.studentIds || '').split(',').filter(Boolean);
+    if (!ids.length || ids.length > 100 || !ids.every((id) => mongoose.Types.ObjectId.isValid(id))) {
+      return res.status(400).json({ success: false, message: 'Send 1 to 100 studentIds, separated by commas' });
+    }
+    const rows = await StudentFee.find({ student_id: { $in: ids }, fee_remark_at: { $ne: null } })
+      .select('student_id +fee_remark +fee_remark_at')
+      .sort({ fee_remark_at: 1 })
+      .lean();
+    const data = {};
+    for (const r of rows) data[r.student_id] = r.fee_remark; // the newest one wins
     return res.status(200).json({ success: true, data });
   } catch (err) {
     next(err);
