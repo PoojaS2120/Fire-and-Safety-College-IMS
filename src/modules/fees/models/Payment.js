@@ -14,6 +14,8 @@
 //       required: true,
 //       min: 0.01,
 //     },
+//     card_charge: { type: Number, default: 0, min: 0 }, // 2% on card payments
+//     total_amount: { type: Number, default: null }, // amount + card_charge
 //     balance_after: {
 //     type: Number,
 //     min: 0,
@@ -29,7 +31,7 @@
 
 //     mode: {
 //       type: String,
-//       enum: ['cash', 'upi', 'bank', 'cheque'],
+//       enum: ['cash', 'upi', 'card', 'bank', 'cheque'],
 //       required: true,
 //     },
 
@@ -108,7 +110,7 @@ const paymentSchema = new mongoose.Schema(
 
     mode: {
       type: String,
-      enum: ['cash', 'upi', 'card', 'bank', 'cheque'],
+      enum: ['cash', 'upi', 'credit_card', 'debit_card', 'card', 'bank', 'cheque'], // 'card' = old records only
       required: true,
     },
 

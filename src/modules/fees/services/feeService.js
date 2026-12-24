@@ -1,5 +1,4 @@
 
-
 // const mongoose = require('mongoose');
 // const { isTuition, limitToTuition } = require('../models/ConcessionMaster');
 // const Student = require('../../students/models/Student');
@@ -636,7 +635,7 @@
 //     throw { statusCode: 400, message: 'Payment amount must be greater than zero' };
 //   }
 
-//   if (!['cash', 'upi', 'bank', 'cheque'].includes(mode)) {
+//   if (!['cash', 'upi', 'card', 'bank', 'cheque'].includes(mode)) {
 //     throw { statusCode: 400, message: 'Invalid payment mode' };
 //   }
 
@@ -717,10 +716,16 @@
 //     const seq = await Sequence.getNextSequence(`receipt_no_${year}`);
 //     const receiptNo = `RCPT-${year}-${String(seq).padStart(5, '0')}`;
 
+//     // 2% extra charge for card payments. Fee balance reduces only by paymentAmount.
+//     const cardCharge = mode === 'card' ? Math.round(paymentAmount * 2) / 100 : 0;
+//     const totalAmount = Math.round((paymentAmount + cardCharge) * 100) / 100;
+
 //     // 5. Create payment record.
 //     payment = await Payment.create({
 //       student_id: actualStudentId,
 //       amount: paymentAmount,
+//       card_charge: cardCharge,
+//       total_amount: totalAmount,
 //       payment_date: parsedPaymentDate,
 //       mode,
 //       reference_no: reference_no || null,
@@ -800,6 +805,8 @@
 //         newValues: {
 //           student_id: actualStudentId,
 //           amount: paymentAmount,
+//           card_charge: cardCharge,
+//           total_amount: totalAmount,
 //           mode,
 //           receipt_no: receiptNo,
 //           balance_after: balanceAfter,
@@ -896,6 +903,8 @@
 //       ? student.batch_id.name
 //       : null,
 //     amount: payment.amount,
+//     card_charge: payment.card_charge || 0,
+//     total_amount: payment.total_amount ?? payment.amount,
 //     mode: payment.mode,
 //     reference_no: payment.reference_no,
 //     balance_after: payment.balance_after ?? null,
@@ -1181,6 +1190,15 @@
 
 //   y += 15;
 
+//   // CARD CHARGE BREAKUP
+//   if (receipt.card_charge > 0) {
+//     doc.font('Helvetica').fontSize(10);
+//     doc.text(`Fee Amount: ${formatAmount(receipt.amount)}`, left + 8, y);
+//     y += 18;
+//     doc.text(`Card Charge (2%): ${formatAmount(receipt.card_charge)}`, left + 8, y);
+//     y += 22;
+//   }
+
 //   // TOTAL AMOUNT
 //   doc
 //     .font('Helvetica-Bold')
@@ -1188,7 +1206,7 @@
 //     .text('TOTAL AMOUNT RECEIVED:', left + 8, y);
 
 //   doc.text(
-//     formatAmount(receipt.amount),
+//     formatAmount(receipt.total_amount),
 //     right - 160,
 //     y,
 //     {
@@ -1210,7 +1228,7 @@
 //   doc
 //     .font('Helvetica')
 //     .fontSize(10)
-//     .text(numberToWords(receipt.amount), left + 8, y, {
+//     .text(numberToWords(receipt.total_amount), left + 8, y, {
 //       width: contentWidth - 20
 //     });
 
@@ -2557,7 +2575,11 @@ exports.recordPayment = async (
     throw { statusCode: 400, message: 'Payment amount must be greater than zero' };
   }
 
-  if (!['cash', 'upi', 'card', 'bank', 'cheque'].includes(mode)) {
+  if (mode === 'card') {
+    throw { statusCode: 400, message: 'Please select Credit Card or Debit Card' };
+  }
+
+  if (!['cash', 'upi', 'credit_card', 'debit_card', 'bank', 'cheque'].includes(mode)) {
     throw { statusCode: 400, message: 'Invalid payment mode' };
   }
 
@@ -2638,8 +2660,8 @@ exports.recordPayment = async (
     const seq = await Sequence.getNextSequence(`receipt_no_${year}`);
     const receiptNo = `RCPT-${year}-${String(seq).padStart(5, '0')}`;
 
-    // 2% extra charge for card payments. Fee balance reduces only by paymentAmount.
-    const cardCharge = mode === 'card' ? Math.round(paymentAmount * 2) / 100 : 0;
+    // 2% extra charge for credit card only (not debit card). Fee balance reduces only by paymentAmount.
+    const cardCharge = mode === 'credit_card' ? Math.round(paymentAmount * 2) / 100 : 0;
     const totalAmount = Math.round((paymentAmount + cardCharge) * 100) / 100;
 
     // 5. Create payment record.
@@ -3011,7 +3033,7 @@ exports.generateReceiptPDF = async (paymentId) => {
   doc.font('Helvetica').fontSize(10);
 
   doc.text(
-    `Payment Mode: ${String(receipt.mode || 'N/A').toUpperCase()}`,
+    `Payment Mode: ${String(receipt.mode || 'N/A').replace(/_/g, ' ').toUpperCase()}`,
     left + 8,
     y
   );
@@ -3117,7 +3139,7 @@ exports.generateReceiptPDF = async (paymentId) => {
     doc.font('Helvetica').fontSize(10);
     doc.text(`Fee Amount: ${formatAmount(receipt.amount)}`, left + 8, y);
     y += 18;
-    doc.text(`Card Charge (2%): ${formatAmount(receipt.card_charge)}`, left + 8, y);
+    doc.text(`Credit Card Charge (2%): ${formatAmount(receipt.card_charge)}`, left + 8, y);
     y += 22;
   }
 

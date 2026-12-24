@@ -1,3 +1,4 @@
+
 // const mongoose = require('mongoose');
 // const PDFDocument = require('pdfkit');
 // const M = require('../models/accountModels');
@@ -157,52 +158,137 @@
 // };
 
 // // ---------- Ledger (built from the source records, so it never goes stale) ----------
+// // ?date=YYYY-MM-DD (day book) or ?fromDate=YYYY-MM-DD&toDate=YYYY-MM-DD
 // const getLedger = async (query) => {
-//   if (!query.fromDate || !query.toDate) throw fail(400, 'fromDate and toDate are required');
-//   const range = (field) => dateRange(query, field);
+//   const period = query.date ? { fromDate: query.date, toDate: query.date } : query;
+//   if (!period.fromDate || !period.toDate) throw fail(400, 'date, or fromDate and toDate, are required');
+//   const start = dateRange(period, 'date').date.$gte;
 
+//   // Opening balance = everything recorded before the first day, so it always
+//   // equals the previous day's closing balance.
+//   const [entries, earlier] = await Promise.all([
+//     ledgerEntries((field) => dateRange(period, field)),
+//     ledgerEntries((field) => ({ [field]: { $lt: start } })),
+//   ]);
+
+//   const total = (rows, key) => round2(rows.reduce((s, e) => s + e[key], 0));
+//   const totalIn = total(entries, 'money_in');
+//   const totalOut = total(entries, 'money_out');
+//   const opening = round2(total(earlier, 'money_in') - total(earlier, 'money_out'));
+
+//   // newest first: by day, then by the time the entry was made
+//   const day = (d) => new Date(new Date(d).getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+//   entries.sort((a, b) => day(b.date).localeCompare(day(a.date)) || b.entered_at - a.entered_at);
+
+//   return {
+//     entries: entries.map(({ entered_at, ...e }) => e),
+//     total_in: totalIn,
+//     total_out: totalOut,
+//     net: round2(totalIn - totalOut),
+//     opening_balance: opening,
+//     closing_balance: round2(opening + totalIn - totalOut),
+//   };
+// };
+
+// // All ledger rows matching range(dateField)
+// const ledgerEntries = async (range) => {
 //   const [fees, manual, salaries, expenses, vouchers, advances, returns] = await Promise.all([
-//     Payment.find({ status: 'active', ...range('payment_date') }).lean(),
+//     Payment.find({ status: 'active', ...range('payment_date') }).populate('student_id', 'full_name').lean(),
 //     M.LedgerEntry.find(range('date')).lean(),
 //     M.SalaryEntry.find(range('paid_date')).lean(),
 //     // expenses paid from an advance are excluded: that cash already left
-//     M.Expense.find({ status: { $ne: 'rejected' }, advance_id: null, ...range('date') }).lean(),
+//     M.Expense.find({ status: { $ne: 'rejected' }, advance_id: null, ...range('date') })
+//       .populate('expense_type_id', 'name')
+//       .lean(),
 //     M.Voucher.find({ status: 'verified', ...range('date') }).lean(),
 //     M.Advance.find(range('date')).lean(),
 //     M.Advance.find({ returned_amount: { $gt: 0 }, ...range('returned_at') }).lean(),
 //   ]);
 
-//   const row = (date, source, particulars, money_in = 0, money_out = 0, transfer = 0) => ({
-//     date,
-//     source,
-//     particulars,
-//     money_in,
-//     money_out,
-//     transfer,
+//   // particulars: single-line text. ref_no, name, description: the same entry as separate columns.
+//   const row = ({
+//     date, source, particulars, ref_no = '', name = '', description = '',
+//     money_in = 0, money_out = 0, transfer = 0, entered_at,
+//   }) => ({
+//     date, source, particulars, ref_no, name, description, money_in, money_out, transfer,
+//     entered_at: new Date(entered_at || date).getTime(),
 //   });
+//   const join = (...parts) => parts.filter(Boolean).join(' | ');
 
 //   const entries = [
-//     ...fees.map((p) => row(p.payment_date, 'fees', p.receipt_no, round2(p.amount + (p.surcharge_amount || 0)))),
-//     ...manual.map((e) =>
-//       row(e.date, 'manual', `${e.account_name} ${e.narration || ''}`.trim(),
-//         e.direction === 'in' ? e.amount : 0, e.direction === 'out' ? e.amount : 0)
-//     ),
-//     ...salaries.map((s) => row(s.paid_date, 'salary', `${s.staff_name} ${s.month}`, 0, s.net)),
-//     ...expenses.map((e) => row(e.date, 'expense', `${e.expense_no} ${e.reason}`, 0, e.amount)),
-//     ...vouchers.map((v) =>
-//       row(v.date, v.type, `${v.voucher_no}: ${v.from_account} -> ${v.to_account}`,
-//         v.direction === 'in' ? v.amount : 0,
-//         v.direction === 'out' ? v.amount : 0,
-//         v.type === 'contra' ? v.amount : 0)
-//     ),
-//     ...advances.map((a) => row(a.date, 'advance', `${a.advance_no} ${a.given_to}`, 0, a.amount)),
-//     ...returns.map((a) => row(a.returned_at, 'advance_return', `${a.advance_no} ${a.given_to}`, a.returned_amount)),
-//   ].sort((a, b) => a.date - b.date);
-
-//   const total = (key) => round2(entries.reduce((s, e) => s + e[key], 0));
-//   const totalIn = total('money_in');
-//   const totalOut = total('money_out');
-//   return { entries, total_in: totalIn, total_out: totalOut, net: round2(totalIn - totalOut) };
+//     ...fees.map((p) => row({
+//       date: p.payment_date,
+//       source: 'fees',
+//       entered_at: p.createdAt,
+//       particulars: p.receipt_no,
+//       ref_no: p.receipt_no,
+//       name: p.student_id?.full_name,
+//       description: p.student_id?.full_name ? `Fees received from ${p.student_id.full_name}` : 'Fees received',
+//       money_in: round2(p.amount + (p.surcharge_amount || 0)),
+//     })),
+//     ...manual.map((e) => row({
+//       date: e.date,
+//       source: 'manual',
+//       entered_at: e.createdAt,
+//       particulars: `${e.account_name} ${e.narration || ''}`.trim(),
+//       name: e.account_name,
+//       description: e.narration,
+//       money_in: e.direction === 'in' ? e.amount : 0,
+//       money_out: e.direction === 'out' ? e.amount : 0,
+//     })),
+//     ...salaries.map((s) => row({
+//       date: s.paid_date,
+//       source: 'salary',
+//       entered_at: s.createdAt,
+//       particulars: `${s.staff_name} ${s.month}`,
+//       name: s.staff_name,
+//       description: `Salary for ${s.month}`,
+//       money_out: s.net,
+//     })),
+//     ...expenses.map((e) => row({
+//       date: e.date,
+//       source: 'expense',
+//       entered_at: e.createdAt,
+//       particulars: `${e.expense_no} ${e.reason}`,
+//       ref_no: e.expense_no,
+//       description: join(e.expense_type_id?.name, e.reason),
+//       money_out: e.amount,
+//     })),
+//     ...vouchers.map((v) => row({
+//       date: v.date,
+//       source: v.type,
+//       entered_at: v.createdAt,
+//       particulars: `${v.voucher_no}: ${v.from_account} -> ${v.to_account}`,
+//       ref_no: v.voucher_no,
+//       // the other party: who paid us (in) or who we paid (out); contra has none
+//       name: v.direction === 'in' ? v.from_account : v.direction === 'out' ? v.to_account : '',
+//       description: join(`${v.from_account} -> ${v.to_account}`, v.narration),
+//       money_in: v.direction === 'in' ? v.amount : 0,
+//       money_out: v.direction === 'out' ? v.amount : 0,
+//       transfer: v.type === 'contra' ? v.amount : 0,
+//     })),
+//     ...advances.map((a) => row({
+//       date: a.date,
+//       source: 'advance',
+//       entered_at: a.createdAt,
+//       particulars: `${a.advance_no} ${a.given_to}`,
+//       ref_no: a.advance_no,
+//       name: a.given_to,
+//       description: join('Advance cash given', a.purpose),
+//       money_out: a.amount,
+//     })),
+//     ...returns.map((a) => row({
+//       date: a.returned_at,
+//       source: 'advance_return',
+//       entered_at: a.returned_at,
+//       particulars: `${a.advance_no} ${a.given_to}`,
+//       ref_no: a.advance_no,
+//       name: a.given_to,
+//       description: 'Unused advance cash returned',
+//       money_in: a.returned_amount,
+//     })),
+//   ];
+//   return entries;
 // };
 
 // // ---------- Weekly / monthly expense ledger ----------
@@ -324,6 +410,10 @@ const createSalaryEntry = async (body, userId) => {
   const basic = round2(body.basic ?? master.basic);
   const allowances = round2(body.allowances ?? master.allowances);
   const deductions = round2(body.deductions ?? master.deductions);
+  // also rejects text such as "abc", which would otherwise become NaN
+  if (![allowances, deductions].every((n) => Number.isFinite(n) && n >= 0)) {
+    throw fail(400, 'allowances and deductions must be numbers, 0 or more');
+  }
   const net = toAmount(basic + allowances - deductions);
 
   // unique index blocks paying the same month twice (returns 409)
@@ -334,6 +424,8 @@ const createSalaryEntry = async (body, userId) => {
     basic,
     allowances,
     deductions,
+    allowance_reason: body.allowance_reason,
+    deduction_reason: body.deduction_reason,
     net,
     paid_date: body.paid_date,
     mode: body.mode,
@@ -442,8 +534,36 @@ const createVoucher = async (body, userId) => {
 const getLedger = async (query) => {
   const period = query.date ? { fromDate: query.date, toDate: query.date } : query;
   if (!period.fromDate || !period.toDate) throw fail(400, 'date, or fromDate and toDate, are required');
-  const range = (field) => dateRange(period, field);
+  const start = dateRange(period, 'date').date.$gte;
 
+  // Opening balance = everything recorded before the first day, so it always
+  // equals the previous day's closing balance.
+  const [entries, earlier] = await Promise.all([
+    ledgerEntries((field) => dateRange(period, field)),
+    ledgerEntries((field) => ({ [field]: { $lt: start } })),
+  ]);
+
+  const total = (rows, key) => round2(rows.reduce((s, e) => s + e[key], 0));
+  const totalIn = total(entries, 'money_in');
+  const totalOut = total(entries, 'money_out');
+  const opening = round2(total(earlier, 'money_in') - total(earlier, 'money_out'));
+
+  // newest first: by day, then by the time the entry was made
+  const day = (d) => new Date(new Date(d).getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+  entries.sort((a, b) => day(b.date).localeCompare(day(a.date)) || b.entered_at - a.entered_at);
+
+  return {
+    entries: entries.map(({ entered_at, ...e }) => e),
+    total_in: totalIn,
+    total_out: totalOut,
+    net: round2(totalIn - totalOut),
+    opening_balance: opening,
+    closing_balance: round2(opening + totalIn - totalOut),
+  };
+};
+
+// All ledger rows matching range(dateField)
+const ledgerEntries = async (range) => {
   const [fees, manual, salaries, expenses, vouchers, advances, returns] = await Promise.all([
     Payment.find({ status: 'active', ...range('payment_date') }).populate('student_id', 'full_name').lean(),
     M.LedgerEntry.find(range('date')).lean(),
@@ -460,14 +580,18 @@ const getLedger = async (query) => {
   // particulars: single-line text. ref_no, name, description: the same entry as separate columns.
   const row = ({
     date, source, particulars, ref_no = '', name = '', description = '',
-    money_in = 0, money_out = 0, transfer = 0,
-  }) => ({ date, source, particulars, ref_no, name, description, money_in, money_out, transfer });
+    money_in = 0, money_out = 0, transfer = 0, entered_at,
+  }) => ({
+    date, source, particulars, ref_no, name, description, money_in, money_out, transfer,
+    entered_at: new Date(entered_at || date).getTime(),
+  });
   const join = (...parts) => parts.filter(Boolean).join(' | ');
 
   const entries = [
     ...fees.map((p) => row({
       date: p.payment_date,
       source: 'fees',
+      entered_at: p.createdAt,
       particulars: p.receipt_no,
       ref_no: p.receipt_no,
       name: p.student_id?.full_name,
@@ -477,6 +601,7 @@ const getLedger = async (query) => {
     ...manual.map((e) => row({
       date: e.date,
       source: 'manual',
+      entered_at: e.createdAt,
       particulars: `${e.account_name} ${e.narration || ''}`.trim(),
       name: e.account_name,
       description: e.narration,
@@ -486,6 +611,7 @@ const getLedger = async (query) => {
     ...salaries.map((s) => row({
       date: s.paid_date,
       source: 'salary',
+      entered_at: s.createdAt,
       particulars: `${s.staff_name} ${s.month}`,
       name: s.staff_name,
       description: `Salary for ${s.month}`,
@@ -494,6 +620,7 @@ const getLedger = async (query) => {
     ...expenses.map((e) => row({
       date: e.date,
       source: 'expense',
+      entered_at: e.createdAt,
       particulars: `${e.expense_no} ${e.reason}`,
       ref_no: e.expense_no,
       description: join(e.expense_type_id?.name, e.reason),
@@ -502,6 +629,7 @@ const getLedger = async (query) => {
     ...vouchers.map((v) => row({
       date: v.date,
       source: v.type,
+      entered_at: v.createdAt,
       particulars: `${v.voucher_no}: ${v.from_account} -> ${v.to_account}`,
       ref_no: v.voucher_no,
       // the other party: who paid us (in) or who we paid (out); contra has none
@@ -514,6 +642,7 @@ const getLedger = async (query) => {
     ...advances.map((a) => row({
       date: a.date,
       source: 'advance',
+      entered_at: a.createdAt,
       particulars: `${a.advance_no} ${a.given_to}`,
       ref_no: a.advance_no,
       name: a.given_to,
@@ -523,18 +652,15 @@ const getLedger = async (query) => {
     ...returns.map((a) => row({
       date: a.returned_at,
       source: 'advance_return',
+      entered_at: a.returned_at,
       particulars: `${a.advance_no} ${a.given_to}`,
       ref_no: a.advance_no,
       name: a.given_to,
       description: 'Unused advance cash returned',
       money_in: a.returned_amount,
     })),
-  ].sort((a, b) => a.date - b.date);
-
-  const total = (key) => round2(entries.reduce((s, e) => s + e[key], 0));
-  const totalIn = total('money_in');
-  const totalOut = total('money_out');
-  return { entries, total_in: totalIn, total_out: totalOut, net: round2(totalIn - totalOut) };
+  ];
+  return entries;
 };
 
 // ---------- Weekly / monthly expense ledger ----------

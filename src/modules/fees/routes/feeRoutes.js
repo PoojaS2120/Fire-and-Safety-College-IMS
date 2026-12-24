@@ -21,6 +21,20 @@
 //   feeController.getPendingFees
 // );
 
+// router.post(
+//   '/reminders/send',
+//   verifyToken,
+//   authorizeOrPermission('fees.fees.update', 'super_admin', 'office_staff'),
+//   feeController.sendFeeReminders
+// );
+
+// router.get(
+//   '/reminders',
+//   verifyToken,
+//   authorizeOrPermission('fees.fees.view', 'super_admin', 'office_staff'),
+//   feeController.getFeeReminders
+// );
+
 // router.get(
 //   '/:studentId/summary',
 //   verifyToken,
@@ -110,9 +124,6 @@
 // module.exports = router;
 
 
-
-
-
 const express = require('express');
 const router = express.Router();
 
@@ -141,6 +152,21 @@ router.post(
   verifyToken,
   authorizeOrPermission('fees.fees.update', 'super_admin', 'office_staff'),
   feeController.sendFeeReminders
+);
+
+// Call remarks on the Fees Reminder page
+router.get(
+  '/reminders/remarks',
+  verifyToken,
+  authorizeOrPermission('fees.fees_reminder.view', 'super_admin', 'office_staff'),
+  feeController.getFeeRemarks
+);
+
+router.put(
+  '/reminders/:studentId/remark',
+  verifyToken,
+  authorizeOrPermission('fees.fees_reminder.view', 'super_admin', 'office_staff'),
+  feeController.updateFeeRemark
 );
 
 router.get(
