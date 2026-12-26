@@ -1,6 +1,8 @@
+
 // const mongoose = require('mongoose');
 // const Student = require('../../students/models/Student');
 // const feeService = require('../services/feeService');
+// const StudentFee = require('../models/StudentFee');
 // const Payment = require('../models/Payment');
 // const notificationService = require('../../notifications/services/notificationService');
 
@@ -223,6 +225,51 @@
 // exports.getFeeReminders = async (req, res, next) => {
 //   try {
 //     const data = await feeService.getFeeReminders(req.query);
+//     return res.status(200).json({ success: true, data });
+//   } catch (err) {
+//     next(err);
+//   }
+// };
+
+// // PUT /reminders/:studentId/remark  { remark }  - an empty remark clears it
+// exports.updateFeeRemark = async (req, res, next) => {
+//   try {
+//     const { studentId } = req.params;
+//     const { remark } = req.body || {};
+//     if (!mongoose.Types.ObjectId.isValid(studentId)) {
+//       return res.status(400).json({ success: false, message: 'Invalid studentId' });
+//     }
+//     if (typeof remark !== 'string' || remark.trim().length > 500) {
+//       return res.status(400).json({ success: false, message: 'remark must be text up to 500 characters' });
+//     }
+//     // Saved on all fee rows of the student; updatedAt of the fees is left unchanged.
+//     const result = await StudentFee.updateMany(
+//       { student_id: studentId },
+//       { $set: { fee_remark: remark.trim(), fee_remark_at: new Date() } },
+//       { timestamps: false }
+//     );
+//     if (!result.matchedCount) {
+//       return res.status(404).json({ success: false, message: 'No fees found for this student' });
+//     }
+//     return res.status(200).json({ success: true, data: { studentId, remark: remark.trim() } });
+//   } catch (err) {
+//     next(err);
+//   }
+// };
+
+// // GET /reminders/remarks?studentIds=id1,id2  ->  { id1: 'remark' }
+// exports.getFeeRemarks = async (req, res, next) => {
+//   try {
+//     const ids = String(req.query.studentIds || '').split(',').filter(Boolean);
+//     if (!ids.length || ids.length > 100 || !ids.every((id) => mongoose.Types.ObjectId.isValid(id))) {
+//       return res.status(400).json({ success: false, message: 'Send 1 to 100 studentIds, separated by commas' });
+//     }
+//     const rows = await StudentFee.find({ student_id: { $in: ids }, fee_remark_at: { $ne: null } })
+//       .select('student_id +fee_remark +fee_remark_at')
+//       .sort({ fee_remark_at: 1 })
+//       .lean();
+//     const data = {};
+//     for (const r of rows) data[r.student_id] = r.fee_remark; // the newest one wins
 //     return res.status(200).json({ success: true, data });
 //   } catch (err) {
 //     next(err);
@@ -644,9 +691,6 @@
 //   }
 // };
 
-// ==========================================================
-//23 dec changes ..
-
 const mongoose = require('mongoose');
 const Student = require('../../students/models/Student');
 const feeService = require('../services/feeService');
@@ -801,10 +845,14 @@ const studentUserId = async (studentId) =>
   (await Student.findById(studentId).select('user_id').lean())?.user_id;
 
 // Only the fields the student APK is allowed to show.
+// Student app payment: amount, date and balance only.
+//   payment_id : the receipt number (RCPT-2026-00001), not the database id
+//   amount     : everything the student paid, including the 2% credit card charge
+//   _id        : kept only for the payment list, so the app can open a payment
 const toStudentPayment = (p) => ({
   _id: p._id,
-  payment_id: p._id,
-  amount: Math.round((p.amount + (p.surcharge_amount || 0)) * 100) / 100,
+  payment_id: p.receipt_no || p._id,
+  amount: Math.round((p.total_amount ?? (p.amount + (p.surcharge_amount || 0))) * 100) / 100,
   payment_date: p.payment_date,
   balance_after: p.balance_after ?? null,
 });
@@ -983,7 +1031,7 @@ exports.recordPayment = async (req, res, next) => {
       await notificationService.sendToUser(await studentUserId(studentId), {
         title: 'Payment received',
         message:
-          `Payment of ${money(paid.amount + (paid.surcharge_amount || 0))} received on ${dayText(paid.payment_date)}.` +
+          `Payment of ${money(paid.total_amount ?? (paid.amount + (paid.surcharge_amount || 0)))} received on ${dayText(paid.payment_date)}.` +
           (paid.balance_after != null ? ` Balance: ${money(paid.balance_after)}.` : ''),
         type: 'fee',
         action_url: '/fees',
@@ -1050,7 +1098,9 @@ exports.getReceipt = async (req, res, next) => {
       if (payment.status !== 'active') {
         return res.status(404).json({ success: false, message: 'Payment not found' });
       }
-      receipt = toStudentPayment(payment);
+      // receipt screen / download: exactly payment_id, amount, payment_date, balance_after
+      const { _id, ...appReceipt } = toStudentPayment(payment);
+      receipt = appReceipt;
     }
 
     return res.status(200).json({

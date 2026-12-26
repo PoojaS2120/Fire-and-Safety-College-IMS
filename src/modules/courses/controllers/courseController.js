@@ -184,6 +184,16 @@ exports.toggleCourseStatus = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+exports.deleteCourse = async (req, res, next) => {
+  try {
+    const result = await courseService.deleteCourse(req.params.courseId);
+    res.status(200).json({
+      success: true,
+      message: result.message,
+      data: { courseId: result.courseId },
+    });
+  } catch (err) { next(err); }
+};
 // ================= COURSE (TOTAL FEE) INSTALLMENT PLANS =================
 exports.getCoursePlans = async (req, res, next) => {
   try {

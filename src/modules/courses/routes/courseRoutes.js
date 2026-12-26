@@ -45,7 +45,7 @@ router.post('/', verifyToken, requirePermission('course_master.courses.create'),
 router.get('/', verifyToken, requirePermission.orRoles(['faculty'], 'course_master.courses.view'), courseController.getCourses);
 router.put('/:courseId', verifyToken, requirePermission('course_master.courses.update'), courseController.updateCourse);
 router.patch('/:courseId/status', verifyToken, requirePermission('course_master.courses.update'), courseController.toggleCourseStatus);
-
+router.delete('/:courseId', verifyToken, requirePermission('course_master.courses.update'), courseController.deleteCourse);
 // ===== NESTED FEE COMPONENT ROUTES =====
 router.post('/:courseId/fee-components', verifyToken, requirePermission('course_master.courses.create'), courseController.addFeeComponent);
 router.get('/:courseId/fee-components', verifyToken, requirePermission('course_master.courses.view'), courseController.getCourseFees);

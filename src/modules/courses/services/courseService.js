@@ -311,6 +311,18 @@ exports.toggleCourseStatus = async (courseId) => {
   return { message: `Course status changed to ${course.status}`, status: course.status };
 };
 
+exports.deleteCourse = async (courseId) => {
+  const course = await Course.findById(courseId);
+  if (!course) throw { statusCode: 404, message: 'Course not found' };
+
+  await Course.deleteOne({ _id: courseId });
+
+  // Cascade cleanup so no orphan rows remain
+  await FeeComponent.deleteMany({ course_id: courseId });
+  await Batch.deleteMany({ course_id: courseId });
+
+  return { message: 'Course deleted permanently', courseId };
+};
 // ================= FEE COMPONENT VALIDATION =================
 const validateInstallmentPlans = (plans) => {
   if (!plans || plans.length === 0) return;

@@ -436,7 +436,7 @@ exports.getScheduleById = async (id, user) => {
 
   const schedule = await ClassSchedule.findById(id)
     .populate('course_id', 'name')
-    .populate('batch_id', 'name')
+    .populate('batch_id', 'name start_date end_date')
     .populate('faculty_id', 'name email')
     .populate('created_by', 'name email');
 
@@ -500,7 +500,46 @@ exports.updateSchedule = async (id, updateData, user) => {
   Object.assign(existing, data);
   await existing.save();
 
-  return existing;
+  return await ClassSchedule.findById(existing._id)
+    .populate('course_id', 'name')
+    .populate('batch_id', 'name start_date end_date')
+    .populate('faculty_id', 'name email')
+    .populate('created_by', 'name email');
+};
+
+exports.getSchedules = async (query, user) => {
+  const filter = {};
+
+  Object.assign(filter, buildOwnershipFilter(user, 'faculty_id', query));
+
+  if (query.course_id) filter.course_id = query.course_id;
+  if (query.batch_id) filter.batch_id = query.batch_id;
+  if (query.subject) filter.subject = query.subject;
+  if (query.status) filter.status = query.status;
+
+  if (user.role === 'student') {
+    const student = await Student.findOne({ user_id: user.id }).select('course_id batch_id');
+    if (!student) throwError(404, 'Student profile not found');
+    filter.course_id = student.course_id;
+    filter.batch_id = student.batch_id;
+    filter.status = { $ne: 'cancelled' };
+  }
+
+  if (query.date) {
+    const selectedDate = new Date(query.date);
+    const start = new Date(selectedDate);
+    start.setUTCHours(0, 0, 0, 0);
+    const end = new Date(selectedDate);
+    end.setUTCHours(23, 59, 59, 999);
+    filter.date = { $gte: start, $lte: end };
+  }
+
+  return ClassSchedule.find(filter)
+    .populate('course_id', 'name')
+    .populate('batch_id', 'name start_date end_date')
+    .populate('faculty_id', 'name email')
+    .populate('created_by', 'name email')
+    .sort({ date: -1, start_time: 1 });
 };
 
 // ==========================================================
