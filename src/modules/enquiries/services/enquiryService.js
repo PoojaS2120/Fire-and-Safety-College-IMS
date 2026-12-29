@@ -258,6 +258,7 @@
 //     },
 //   };
 // };
+
 const mongoose = require('mongoose');
 const Enquiry = require('../models/Enquiry');
 const Course = require('../../courses/models/Course');
