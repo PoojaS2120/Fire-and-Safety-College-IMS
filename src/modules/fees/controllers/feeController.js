@@ -1,4 +1,3 @@
-
 // const mongoose = require('mongoose');
 // const Student = require('../../students/models/Student');
 // const feeService = require('../services/feeService');
@@ -701,6 +700,168 @@ const notificationService = require('../../notifications/services/notificationSe
 // ==========================================================
 // 1. GENERATE LEDGER (Staff only)
 // ==========================================================
+// GET /ledger-students  - students for the Fee Ledger tab, with whether their ledger exists
+// ?search=&courseId=&status=generated|not_generated&page=1&limit=20
+exports.getLedgerStudents = async (req, res, next) => {
+  try {
+    const { search, courseId, status } = req.query;
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
+
+    // only students who have a course; those who left are not billed
+    const match = { course_id: { $ne: null }, status: { $nin: ['left', 'tc_issued', 'deactive'] } };
+    if (courseId) {
+      if (!mongoose.Types.ObjectId.isValid(courseId)) {
+        return res.status(400).json({ success: false, message: 'Invalid courseId' });
+      }
+      match.course_id = new mongoose.Types.ObjectId(courseId);
+    }
+    if (search) {
+      const term = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      match.$or = ['full_name', 'student_id', 'phone'].map((f) => ({ [f]: { $regex: term, $options: 'i' } }));
+    }
+
+    const pipeline = [
+      { $match: match },
+      { $lookup: { from: StudentFee.collection.name, localField: '_id', foreignField: 'student_id', as: 'fees' } },
+      // only the fee rows of the student's current course count
+      {
+        $addFields: {
+          fees: { $filter: { input: '$fees', as: 'f', cond: { $eq: ['$$f.course_id', '$course_id'] } } },
+        },
+      },
+      { $addFields: { ledger_generated: { $gt: [{ $size: '$fees' }, 0] } } },
+    ];
+    if (status === 'generated') pipeline.push({ $match: { ledger_generated: true } });
+    if (status === 'not_generated') pipeline.push({ $match: { ledger_generated: false } });
+
+    pipeline.push({
+      $facet: {
+        count: [{ $count: 'total' }],
+        items: [
+          { $sort: { createdAt: -1, _id: -1 } },
+          { $skip: (page - 1) * limit },
+          { $limit: limit },
+          { $lookup: { from: 'courses', localField: 'course_id', foreignField: '_id', as: 'course' } },
+          {
+            $project: {
+              student_id: 1,
+              full_name: 1,
+              phone: 1,
+              course_id: 1,
+              course_name: { $arrayElemAt: ['$course.name', 0] },
+              ledger_generated: 1,
+              total_due: { $sum: '$fees.amount_due' },
+              total_paid: { $sum: '$fees.amount_paid' },
+            },
+          },
+        ],
+      },
+    });
+
+    const [result] = await Student.aggregate(pipeline);
+    const items = result.items.map((s) => ({
+      ...s,
+      pending: Math.round((s.total_due - s.total_paid) * 100) / 100,
+    }));
+    return res.status(200).json({
+      success: true,
+      data: { items, total: result.count[0]?.total || 0, page, limit },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// GET /:studentId/ledger  - one student's statement: fees charged (debit), money received (credit), balance
+exports.getStudentLedger = async (req, res, next) => {
+  try {
+    const { studentId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(studentId)) {
+      return res.status(400).json({ success: false, message: 'Invalid studentId' });
+    }
+    const [student, fees, payments] = await Promise.all([
+      Student.findById(studentId)
+        .select('student_id full_name phone address course_id')
+        .populate('course_id', 'name')
+        .lean(),
+      StudentFee.find({ student_id: studentId }).sort({ installment_number: 1 }).lean(),
+      Payment.find({ student_id: studentId, status: 'active' }).lean(), // cancelled receipts are left out
+    ]);
+    if (!student) return res.status(404).json({ success: false, message: 'Student not found' });
+
+    // all sums are done in paise, so there are no decimal errors
+    const paise = (n) => Math.round(Number(n || 0) * 100);
+    const money = (p) => p / 100;
+    const modes = { cash: 'Cash', upi: 'UPI', card: 'Card', bank: 'Bank', cheque: 'Cheque' };
+
+    const charges = fees.map((f) => {
+      let description = f.fee_name;
+      if (f.total_installments > 1) {
+        description += ` - installment ${f.installment_number} of ${f.total_installments}`;
+      }
+      if (f.concession_amount > 0) {
+        description += ` (fee ${f.original_amount}, concession ${f.concession_amount})`;
+      }
+      return {
+        type: 'charge', date: f.createdAt, due_date: f.due_date, description,
+        receipt_no: '', debit: paise(f.amount_due), credit: 0,
+      };
+    });
+    const receipts = payments.map((p) => {
+      let description = `Payment received from ${student.full_name} via ${modes[p.mode] || p.mode}`;
+      if (p.reference_no) description += `, Ref: ${p.reference_no}`;
+      if (p.card_charge > 0) description += ` (card charge ${p.card_charge} extra)`;
+      return {
+        type: 'payment', date: p.payment_date, due_date: null, description,
+        receipt_no: p.receipt_no, debit: 0, credit: paise(p.amount),
+      };
+    });
+
+    // oldest first; on the same day the fee comes before the payment
+    const day = (d) => new Date(new Date(d).getTime() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+    const rows = [...charges, ...receipts].sort(
+      (a, b) =>
+        day(a.date).localeCompare(day(b.date)) ||
+        (a.type === b.type ? new Date(a.date) - new Date(b.date) : a.type === 'charge' ? -1 : 1)
+    );
+
+    let balance = 0;
+    const entries = rows.map((r) => {
+      balance += r.debit - r.credit;
+      return { ...r, debit: money(r.debit), credit: money(r.credit), balance: money(balance) };
+    });
+
+    const totalDebit = charges.reduce((s, r) => s + r.debit, 0);
+    const totalCredit = receipts.reduce((s, r) => s + r.credit, 0);
+    const paidInFees = fees.reduce((s, f) => s + paise(f.amount_paid), 0);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        ledger_date: new Date(),
+        student: {
+          _id: student._id,
+          student_id: student.student_id,
+          full_name: student.full_name,
+          phone: student.phone,
+          address: student.address,
+          course_name: student.course_id?.name || '',
+        },
+        entries,
+        total_debit: money(totalDebit),
+        total_credit: money(totalCredit),
+        balance: money(totalDebit - totalCredit), // above 0: pending, below 0: paid in advance
+        // false if the paid amount on the fee records differs from the receipts
+        matches_fee_records: paidInFees === totalCredit,
+        paid_in_fee_records: money(paidInFees),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.generateLedger = async (req, res, next) => {
   try {
     // ✅ ADD customPlan HERE

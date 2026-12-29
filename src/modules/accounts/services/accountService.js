@@ -1,4 +1,5 @@
 
+
 // const XLSX = require('xlsx');
 // const mongoose = require('mongoose');
 // const PDFDocument = require('pdfkit');
@@ -683,13 +684,20 @@
 //   },
 // };
 
-// const exportExcel = async (report, query = {}) => {
+// // Workbook of one account report (also used by the combined Reports export)
+// const buildWorkbook = async (report, query = {}) => {
 //   const workbook = XLSX.utils.book_new();
 //   await exporters[report](workbook, query);
+//   return workbook;
+// };
+
+// const exportExcel = async (report, query = {}) => {
+//   const workbook = await buildWorkbook(report, query);
 //   return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
 // };
 
 // module.exports = {
+//   buildWorkbook,
 //   exportExcel,
 //   fail,
 //   assertId,
@@ -883,12 +891,24 @@ const voucherData = async (body) => {
     to_account: clean(body.to_account),
     party_name: '',
     place: '',
-    expense_type_id: null,
     amount: toAmount(body.amount),
   };
   if (body.date) {
     data.date = new Date(body.date);
     if (Number.isNaN(data.date.getTime())) throw fail(400, 'date is not valid');
+  }
+
+  // Cash to Home / Cash to Bank: saved as a contra (transfer) entry
+  const target = { home: 'Home', bank: 'Bank' }[body.direction];
+  if (target) {
+    Object.assign(data, {
+      type: 'contra',
+      from_account: 'Cash',
+      to_account: target,
+      party_name: clean(body.party_name),
+      place: clean(body.place),
+    });
+    return data;
   }
 
   if (body.type === 'contra') {
@@ -899,7 +919,7 @@ const voucherData = async (body) => {
     return data;
   }
 
-  if (!['in', 'out'].includes(body.direction)) throw fail(400, 'Cash voucher needs direction: in or out');
+  if (!['in', 'out'].includes(body.direction)) throw fail(400, 'Cash voucher needs direction: in, out, home or bank');
   const isIn = body.direction === 'in';
   data.direction = body.direction;
   data.party_name = clean(body.party_name) || (isIn ? data.from_account : data.to_account);
@@ -909,13 +929,6 @@ const voucherData = async (body) => {
   data.from_account = isIn ? data.party_name : data.from_account || 'Cash';
   data.to_account = isIn ? data.to_account || 'Cash' : data.party_name;
 
-  if (!isIn) {
-    if (!body.expense_type_id) throw fail(400, 'expense_type_id (expense head) is required');
-    assertId(body.expense_type_id);
-    const type = await M.ExpenseMaster.findOne({ _id: body.expense_type_id, status: 'active' });
-    if (!type) throw fail(404, 'Active expense type not found');
-    data.expense_type_id = type._id;
-  }
   return data;
 };
 
@@ -929,7 +942,6 @@ const createVoucher = async (body, userId) => {
 const getVoucher = async (id) => {
   assertId(id);
   const row = await M.Voucher.findById(id)
-    .populate('expense_type_id', 'name')
     .populate('created_by', 'name')
     .populate('verified_by', 'name');
   if (!row) throw fail(404, 'Voucher not found');
@@ -949,6 +961,7 @@ const updateVoucher = async (id, body, user) => {
   const swapped = body.direction && body.direction !== current.direction;
   const previous = swapped ? { ...current, from_account: '', to_account: '' } : current;
   const data = await voucherData({ ...previous, ...body, type: current.type });
+  if (data.type !== current.type) throw fail(400, 'Create a new voucher for Cash to Home or Cash to Bank');
   const row = await M.Voucher.findOneAndUpdate(
     { _id: id, status: { $ne: 'verified' } },
     { ...data, status: 'pending', verified_by: null, verified_at: null, verify_remark: '' },
@@ -1024,7 +1037,6 @@ const voucherPdf = async (id) => {
         v.party_name || (v.direction === 'in' ? v.from_account : v.to_account)],
       ['Place', v.place || '-']
     );
-    if (v.direction === 'out') lines.push(['Expense Head', v.expense_type_id?.name || '-']);
   }
   lines.push(
     ['Amount', `Rs. ${v.amount.toFixed(2)}`],
@@ -1098,7 +1110,7 @@ const ledgerEntries = async (range) => {
     M.Expense.find({ status: { $ne: 'rejected' }, advance_id: null, ...range('date') })
       .populate('expense_type_id', 'name')
       .lean(),
-    M.Voucher.find({ status: 'verified', ...range('date') }).populate('expense_type_id', 'name').lean(),
+    M.Voucher.find({ status: 'verified', ...range('date') }).lean(),
     M.Advance.find(range('date')).lean(),
     M.Advance.find({ returned_amount: { $gt: 0 }, ...range('returned_at') }).lean(),
   ]);
@@ -1160,7 +1172,7 @@ const ledgerEntries = async (range) => {
       ref_no: v.voucher_no,
       // the other party: who paid us (in) or who we paid (out); contra has none
       name: v.party_name || (v.direction === 'in' ? v.from_account : v.direction === 'out' ? v.to_account : ''),
-      description: join(`${v.from_account} -> ${v.to_account}`, v.expense_type_id?.name, v.place),
+      description: join(`${v.from_account} -> ${v.to_account}`, v.place),
       money_in: v.direction === 'in' ? v.amount : 0,
       money_out: v.direction === 'out' ? v.amount : 0,
       transfer: v.type === 'contra' ? v.amount : 0,
@@ -1195,16 +1207,6 @@ const getExpenseSummary = (query) => {
   return M.Expense.aggregate([
     { $match: { status: { $ne: 'rejected' }, ...dateRange(query) } },
     // approved cash payment vouchers count under their expense head too
-    {
-      $unionWith: {
-        coll: M.Voucher.collection.name,
-        pipeline: [{
-          $match: {
-            type: 'cash', direction: 'out', status: 'verified', expense_type_id: { $ne: null }, ...dateRange(query),
-          },
-        }],
-      },
-    },
     {
       $group: {
         _id: {
@@ -1382,7 +1384,7 @@ const exporters = {
       ...only(q.status, ['pending', 'verified', 'rejected'], 'status'),
       ...dateRange(q),
     }).sort({ date: -1 }).lean();
-    sheet(wb, 'Cash Vouchers', [
+    sheet(wb, 'Contra Vouchers', [
       ['Voucher No', (v) => v.voucher_no, 18],
       ['Date', (v) => xlDate(v.date), 12],
       ['Type', (v) => v.type, 10],

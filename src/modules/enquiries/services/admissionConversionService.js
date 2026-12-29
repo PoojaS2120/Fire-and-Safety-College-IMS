@@ -1,5 +1,6 @@
 
 // const mongoose = require('mongoose');
+// const { limitToTuition } = require('../../fees/models/ConcessionMaster');
 // const crypto = require('crypto');
 
 // const Enquiry = require('../models/Enquiry');
@@ -755,6 +756,8 @@
 //       created_by: staffUserId,
 //     });
 
+//     appliedConcession = limitToTuition(appliedConcession, feeComponents);
+
 //     // 13. Generate student fees.
 
 //     // ONE-TIME PAYMENT.
@@ -1347,7 +1350,7 @@ function buildAdmissionForm(data, enquiry) {
 
     declaration: {
       place: clean(declaration.place),
-      date: declaration.date || null,
+      date: declaration.date || new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10),   // empty date -> today (India)
     },
 
     office_use: {

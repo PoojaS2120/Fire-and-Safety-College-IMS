@@ -1,4 +1,3 @@
-
 const XLSX = require('xlsx');
 const reportService = require('../services/reportService');
 
@@ -123,6 +122,20 @@ const downloadEnquiryStatusReport = (status, filename) =>
       next(err);
     }
   };
+
+exports.downloadNewEnquiries = downloadEnquiryStatusReport(
+  'new',
+  'New_Enquiries'
+);
+
+exports.downloadCombinedEnquiries = async (req, res, next) => {
+  try {
+    const workbook = await reportService.getCombinedEnquiryReport(req.query);
+    streamExcel(res, workbook, `Enquiries_Combined_${Date.now()}`);
+  } catch (err) {
+    next(err);
+  }
+};
 
 exports.downloadInterestedEnquiries = downloadEnquiryStatusReport(
   'interested',

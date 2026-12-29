@@ -2124,6 +2124,7 @@ exports.getEnquiriesReport = async (query = {}) => {
 
 exports.getEnquiryStatusReport = async (status, query = {}) => {
   const allowedStatuses = [
+    'new',
     'interested',
     'not_interested',
     'follow_up',
@@ -2155,6 +2156,7 @@ exports.getEnquiryStatusReport = async (status, query = {}) => {
   const data = enquiries.map(mapEnquiryToExcelRow);
 
   const sheetNames = {
+    new: 'New',
     interested: 'Interested',
     not_interested: 'Not Interested',
     follow_up: 'Follow Up',
@@ -2170,6 +2172,19 @@ exports.getEnquiryStatusReport = async (status, query = {}) => {
 // ============================================================
 // 5. STUDENTS REPORT
 // ============================================================
+
+// One file with a sheet each for New, Follow Up, Interested and Not Interested
+exports.getCombinedEnquiryReport = async (query = {}) => {
+  const combined = XLSX.utils.book_new();
+
+  for (const status of ['new', 'follow_up', 'interested', 'not_interested']) {
+    const workbook = await exports.getEnquiryStatusReport(status, query);
+    const [name] = workbook.SheetNames;
+    XLSX.utils.book_append_sheet(combined, workbook.Sheets[name], name);
+  }
+
+  return combined;
+};
 
 exports.getStudentsReport = async (query = {}) => {
   const filter = {

@@ -1,5 +1,4 @@
 
-
 // const Joi = require('joi');
 
 // const objectId = Joi.string().hex().length(24);
@@ -117,6 +116,9 @@
 //   chosen_installment_plan_id: objectId.allow(null).optional(),
 
 //   concession_id: objectId.allow(null).optional(),
+//   // sent by the admission form; the service reads the real type from ConcessionMaster
+//   concession_type: Joi.string().valid('old_student', 'group', 'group_student', '').allow(null).optional(),
+//   concession_min_students: Joi.number().min(0).optional(),
 
 //   group_enquiry_ids: Joi.array().items(objectId).optional(),
 //   group_student_ids: Joi.array().items(objectId).optional(),
@@ -217,7 +219,6 @@
 //   .or('student', 'admission_form')
 //   .unknown(false);
 
-
 const Joi = require('joi');
 
 const objectId = Joi.string().hex().length(24);
@@ -250,7 +251,7 @@ exports.createStudentSchema = Joi.object({
 exports.updateStudentSchema = Joi.object({
   full_name: Joi.string().trim().min(2).max(150).optional(),
   dob: Joi.date().iso().less('now').optional(),
-  gender: Joi.string().valid(...GENDERS).allow(null).optional(),
+  gender: Joi.any().strip(), // removed from Edit Student: ignored if still sent
   phone: Joi.string().trim().pattern(/^[0-9+\-\s()]{7,15}$/).optional(),
   email: Joi.string().trim().email().max(200).allow('', null).optional(),
   address: Joi.string().trim().min(1).optional(),

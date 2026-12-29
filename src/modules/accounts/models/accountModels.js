@@ -1,3 +1,4 @@
+
 // const mongoose = require('mongoose');
 
 // const { Schema } = mongoose;
@@ -60,7 +61,7 @@
 //     net: money,
 //     paid_date: { type: Date, default: Date.now },
 //     mode: { type: String, enum: ['cash', 'upi', 'bank', 'cheque'], default: 'bank' },
-//     created_by: userRef,
+//     ...review, // status, verified_by, verified_at, verify_remark, created_by
 //   },
 //   opts
 // );
@@ -266,7 +267,6 @@ const voucher = new Schema(
     // cash voucher only: receipt name (received from / paid to), place and expense head
     party_name: { type: String, trim: true, maxlength: 150 },
     place: { type: String, trim: true, maxlength: 100 },
-    expense_type_id: { type: Schema.Types.ObjectId, ref: 'ExpenseMaster', default: null }, // cash payment head
     ...review,
   },
   opts

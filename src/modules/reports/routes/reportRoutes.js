@@ -1,4 +1,3 @@
-
 const express = require('express');
 const router = express.Router();
 
@@ -58,6 +57,18 @@ router.get(
 // Enquiry Status-wise Excel Reports
 
 // Enquiry Status-wise Excel Reports
+
+router.get(
+  '/enquiries/new',
+  adminOnly,
+  reportController.downloadNewEnquiries
+);
+
+router.get(
+  '/enquiries/combined',
+  adminOnly,
+  reportController.downloadCombinedEnquiries
+);
 
 router.get(
   '/enquiries/interested',
